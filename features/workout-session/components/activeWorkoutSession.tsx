@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
+import { useWorkoutLeaveGuard } from "@/hooks/useWorkoutLeaveGuard";
 
 import { Workout } from "@/types/interfaces/types";
 import { emptyCircuitMessages } from "@/utils/circuitValidation";
@@ -27,6 +28,7 @@ import { StrengthBuilder } from "@/features/create-workout/components/strengthBu
 import { CardioBuilder } from "@/features/create-workout/components/cardioBuilder";
 import { CircuitBuilder } from "@/features/create-workout/components/circuitBuilder";
 import { SaveAsTemplate } from "./SaveAsTemplate";
+import { UnsavedChangesModal } from "./UnsavedChangesModal";
 import UpdateManagerFabButton from "./updateManagerFabButton";
 
 interface ActiveWorkoutSessionProps {
@@ -35,7 +37,9 @@ interface ActiveWorkoutSessionProps {
 
 function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
   const { theme } = useColorTheme();
-  const { isUpdateNeeded } = useWorkoutSession();
+  const session = useWorkoutSession();
+  const { isUpdateNeeded, saveError } = session;
+  const { leaveError, modalProps } = useWorkoutLeaveGuard(workout.id, workout.user_id, session);
   const exercises = useWatch<Workout, "exercises">({ name: "exercises" });
   const circuits = useWatch<Workout, "circuit_rounds">({ name: "circuit_rounds" });
   const hasEmptyCircuits = emptyCircuitMessages(exercises, circuits).length > 0;
@@ -55,6 +59,7 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
+        {leaveError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.color.textPrimary }}>{saveError?.message ?? leaveError}</Text>}
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{
@@ -116,6 +121,7 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
         </ScrollView>
         {(isUpdateNeeded || hasEmptyCircuits) && <UpdateManagerFabButton />}
       </KeyboardAvoidingView>
+      <UnsavedChangesModal {...modalProps} />
     </SafeAreaView>
   );
 }
@@ -123,6 +129,7 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
 export default function ActiveWorkoutSession({
   workout,
 }: ActiveWorkoutSessionProps) {
+  const { theme } = useColorTheme();
   const methods = useForm<Workout>({
     defaultValues: {
       id: workout.id,
@@ -143,7 +150,7 @@ export default function ActiveWorkoutSession({
 
   return (
     <FormProvider {...methods}>
-      <WorkoutSessionProvider workout={workout}>
+      <WorkoutSessionProvider workout={workout} textColor={theme.color.textPrimary}>
         <ActiveWorkoutSessionContent workout={workout} />
       </WorkoutSessionProvider>
     </FormProvider>

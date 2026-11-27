@@ -267,19 +267,27 @@ export const WorkoutSessionProvider = ({
     if (!isOwned() || saving.current) return false;
     const writer = recovery.writer.current;
     if (!writer || !recovery.ready) return false;
-    try { await writer.discard(); }
-    catch {
+    // A durable discard and a workout write must never overlap.
+    saving.current = true;
+    setIsSaving(true);
+    const releaseHold = writer.hold();
+    try {
+      await writer.discard();
+      if (!isOwned()) return false;
+      // A committed/reload-pending snapshot remains committed, not discarded.
+      reset(pendingReload.current?.submitted ?? baselineRef.current);
+      writer.resume();
+      recoveryStatus.current.blocked = false;
+      recovery.markSettled();
+      setSaveError(null);
+      return isOwned();
+    } catch {
       if (isOwned()) setSaveError(new Error("Unable to discard stored workout progress. Stay here and try Discard Changes again."));
       return false;
+    } finally {
+      releaseHold();
+      if (isOwned()) { saving.current = false; setIsSaving(false); }
     }
-    if (!isOwned()) return false;
-    // A committed/reload-pending snapshot remains committed, not discarded.
-    reset(pendingReload.current?.submitted ?? baselineRef.current);
-    writer.resume();
-    recoveryStatus.current.blocked = false;
-    recovery.markSettled();
-    setSaveError(null);
-    return isOwned();
   }, [isOwned, reset, recovery.writer, recovery.ready, recovery.markSettled]);
 
   useEffect(() => {
