@@ -1420,6 +1420,68 @@ describe.each(["scratch", "template"] as const)("startup sync after deleting a n
     expect(await workoutService.getWorkoutById("user", created.id)).toBeNull();
   });
 
+  it("retries an owner-verified exercise delete with an empty response and then deletes its workout", async () => {
+    const created = await createWorkout();
+    const exerciseId = created.exercises[0].id;
+    const server = remote();
+    await syncService.sync(server.client, "user");
+    expect(server.tables.workout_exercises[exerciseId].workout_id).toBe(created.id);
+    await syncService.addToSyncQueue("user", "workout_exercises", exerciseId, "update", { id: exerciseId, exercise_order: 0 });
+    expect((await workoutService.deleteWorkout("user", created.id)).success).toBe(true);
+    const from = server.client.from;
+    const emptyConfirmation = jest.fn(() => {
+      delete server.tables.workout_exercises[exerciseId];
+      return { data: [], error: null };
+    });
+    server.client.from = (table: string) => {
+      const query = from(table);
+      if (table === "workout_exercises") {
+        query.delete = () => {
+          const request = { eq: () => request, select: async () => emptyConfirmation() };
+          return request;
+        };
+      }
+      return query;
+    };
+    await expect(syncService.sync(server.client, "user")).rejects.toThrow("Child deletion is still pending");
+    expect(server.tables.workouts[created.id]).toBeDefined();
+    expect((await pending()).map((row: any) => row.operation)).toEqual(["update", "delete", "delete"]);
+    await syncService.sync(server.client, "user");
+    expect(await pending()).toEqual([]);
+    expect(emptyConfirmation).toHaveBeenCalledTimes(1);
+    expect(server.tables.workouts[created.id]).toBeUndefined();
+    expect(server.tables.workout_exercises[exerciseId]).toBeUndefined();
+    expect(await workoutService.getWorkoutById("user", created.id)).toBeNull();
+  });
+});
+
+it("retains a claimed child deletion when the ownership join hides a still-visible record", async () => {
+  await save();
+  const server = remote();
+  await syncService.sync(server.client, "user");
+  await workoutService.deleteWorkout("user", "workout");
+  const from = server.client.from;
+  let hideJoin = false;
+  server.client.from = (table: string) => {
+    const query = from(table);
+    if (table === "workout_exercises") {
+      const select = query.select;
+      query.select = (fields: string) => hideJoin && fields.includes("!inner")
+        ? { eq: () => ({ limit: async () => ({ data: [], error: null }) }) } : select(fields);
+      query.delete = () => {
+        const request = { eq: () => request, select: async () => ({ data: [], error: null }) };
+        return request;
+      };
+    }
+    return query;
+  };
+  await expect(syncService.sync(server.client, "user")).rejects.toThrow("Remote deletion was not confirmed");
+  hideJoin = true;
+  const before = await pending();
+  await expect(syncService.sync(server.client, "user")).rejects.toThrow("Remote delete ownership is unavailable");
+  expect(await pending()).toEqual(before);
+  expect(server.tables.workout_exercises.exercise).toBeDefined();
+  expect(server.tables.workouts.workout).toBeDefined();
 });
 
 it("retains unconfirmed child deletion after a lost remote response and never replays the old insert", async () => {

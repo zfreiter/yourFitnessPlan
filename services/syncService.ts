@@ -672,6 +672,34 @@ async function fetchWorkoutsFromSupabase(
   return validateAndMapWorkoutData(rawWorkouts, userId);
 }
 
+async function hasPreviouslyVerifiedDelete(
+  db: SQLiteDatabase, item: SyncQueueItem, evidence: DeletionEvidence,
+) {
+  if (evidence.queueId !== item.id || !(item.table_name in deletionParents)) return false;
+  // A DELETE claim is committed only after the remote ownership check. Bind
+  // recovery to that exact attempt and an acknowledged insert for this owner.
+  const claim = await db.getFirstAsync(
+    `SELECT 1 FROM sync_upload_lifecycle
+     WHERE user_id=? AND table_name=? AND record_id=? AND state='uncertain' AND last_attempt_queue_id=?`,
+    [item.user_id, item.table_name, item.record_id, item.id],
+  );
+  if (!claim) return false;
+  const inserts = await db.getAllAsync<{ data: string }>(
+    `SELECT data FROM sync_queue WHERE user_id=? AND table_name=? AND record_id=?
+     AND operation='insert' AND synced=1 AND id<?`,
+    [item.user_id, item.table_name, item.record_id, item.id],
+  );
+  if (inserts.length !== 1) return false;
+  try {
+    const data = JSON.parse(inserts[0].data);
+    if (data?.id !== item.record_id) return false;
+    const [table, field] = deletionParents[item.table_name as keyof typeof deletionParents];
+    return evidence.parents.some(parent => parent.table === table && parent.id === data[field]);
+  } catch {
+    return false;
+  }
+}
+
 // Resolve both the existing record and any new parent in an update. Never infer
 // ownership from the current login or repair legacy queue labels automatically.
 async function validateUploadOwner(db: SQLiteDatabase, supabase: SupabaseClient,
@@ -715,9 +743,25 @@ async function validateUploadOwner(db: SQLiteDatabase, supabase: SupabaseClient,
     if (!Array.isArray(rows)) throw new Error("Could not verify deleted record ownership");
     if (!rows.length) {
       const evidence = await readDeletionEvidence(db, userId, item.table_name, item.record_id);
-      // Absence under RLS is not authorization. Only an earlier positively
-      // confirmed remote deletion makes an empty retry safely acknowledgeable.
       if (evidence?.remoteConfirmed && evidence.queueId <= item.id && !existingOwner) return "already-absent";
+      if (evidence && !existingOwner && await hasPreviouslyVerifiedDelete(db, item, evidence)) {
+        // The joined read can hide a child when a parent is inaccessible.
+        // Check the record directly before acknowledging the retry locally.
+        check();
+        const { data: visible, error: visibilityError } = await supabase.from(item.table_name)
+          .select("id").eq("id", item.record_id).limit(1);
+        check();
+        if (visibilityError) throw visibilityError;
+        if (Array.isArray(visible) && visible.length === 0) {
+          const { data: workouts, error: workoutError } = await supabase.from("workouts")
+            .select("id,user_id").eq("id", evidence.workoutId).limit(1);
+          check();
+          if (workoutError) throw workoutError;
+          if (Array.isArray(workouts) && workouts.some(row => row.id === evidence.workoutId && row.user_id === userId)) {
+            return "already-absent";
+          }
+        }
+      }
       throw new Error("Remote delete ownership is unavailable; operation retained for review");
     }
     let row: unknown = rows[0];
