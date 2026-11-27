@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Modal,
   ScrollView,
+  Keyboard,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import React, { useState, useMemo, useEffect } from "react";
@@ -20,6 +21,9 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useWorkout } from "@/context/workoutContext";
 import { UseFieldArrayAppend } from "react-hook-form";
 import * as Crypto from "expo-crypto";
+import { closeModalOnBack } from "../../utils/modalBack";
+import { selectedTrackingUnits } from "@/utils/exerciseTracking";
+import { TrackingCombinationPicker } from "../trackingCombinationPicker";
 
 interface CircuitExercisePickerProps {
   append: UseFieldArrayAppend<CreateCircuitForm, "exercises">;
@@ -67,6 +71,9 @@ export function CircuitExercisePicker({
   const { theme } = useColorTheme();
   const [modalVisible, setModalVisible] = useState(false);
   const [chosenExercises, setChosenExercises] = useState<Exercise[]>([]);
+  const [tracking, setTracking] = useState<ReadonlyMap<string, ValidUnit[]>>(() => new Map());
+  const configuredUnits = (exercise: Exercise) => selectedTrackingUnits(exercise, tracking.get(exercise.id));
+  const canConfirm = chosenExercises.length > 0 && chosenExercises.every(exercise => !!configuredUnits(exercise));
   const [search, setSearch] = useState("");
   const [activeMuscle, setActiveMuscle] = useState(["All"]);
   const [activeEquipment, setActiveEquipment] = useState(["All"]);
@@ -74,10 +81,20 @@ export function CircuitExercisePicker({
 
   const { exercises } = useWorkout();
 
+  const closeModal = () => {
+    Keyboard.dismiss();
+    setModalVisible(false);
+  };
+
+  useEffect(() => {
+    if (modalVisible) return () => Keyboard.dismiss();
+  }, [modalVisible]);
+
   const isSelected = (item: Exercise) =>
     chosenExercises.some((ex) => ex.id === item.id);
 
   const handleToggleExercise = (item: Exercise) => {
+    Keyboard.dismiss();
     if (isSelected(item)) {
       setChosenExercises((prev) => prev.filter((ex) => ex.id !== item.id));
     } else {
@@ -86,7 +103,10 @@ export function CircuitExercisePicker({
   };
 
   const handleConfirm = () => {
+    if (!canConfirm) return;
+    Keyboard.dismiss();
     chosenExercises.forEach((ex, index) => {
+      const units = configuredUnits(ex)!;
       const exerciseId = Crypto.randomUUID();
       append({
         id: exerciseId,
@@ -94,34 +114,14 @@ export function CircuitExercisePicker({
         exercise_id: ex.id,
         exercise_name: ex.name,
         description: ex.description,
-        validUnits: ex.validUnits ?? [],
+        validUnits: [...units],
         musclesTargeted: ex.musclesTargeted,
         equipment: ex.equipment,
         exercise_order: exerciseCount + index,
         group_id: null,
         group_type: "circuit",
         round_number: roundNumber,
-        sets: [
-          {
-            id: Crypto.randomUUID(),
-            workout_exercise_id: exerciseId,
-            reps: (ex.validUnits ?? []).includes("reps")
-              ? 0
-              : undefined,
-            weight: (ex.validUnits ?? []).includes("weight")
-              ? 0
-              : undefined,
-            time: (ex.validUnits ?? []).includes("time")
-              ? 0
-              : undefined,
-            distance: (ex.validUnits ?? []).includes("distance")
-              ? 0
-              : undefined,
-            is_warmup: 0,
-            is_max: 0,
-            set_order: 1,
-          },
-        ],
+        sets: [],
       });
     });
     setModalVisible(false);
@@ -162,6 +162,7 @@ export function CircuitExercisePicker({
       setActiveEquipment(["All"]);
       setShowFilters(false);
       setChosenExercises([]);
+      setTracking(new Map());
     }
   }, [modalVisible]);
 
@@ -180,12 +181,12 @@ export function CircuitExercisePicker({
           },
         ]}
       >
-        <Ionicons name="add" size={18} color={theme.color.textPrimary} />
-        <Text style={{ color: theme.color.textPrimary }}>{`Exercise(s)`}</Text>
+        <Ionicons name="add" size={18} color={theme.color.textOnAccent} />
+        <Text style={{ color: theme.color.textOnAccent }}>{`Exercise(s)`}</Text>
       </Pressable>
 
       {/* MODAL */}
-      <Modal visible={modalVisible} animationType="slide">
+      <Modal visible={modalVisible} animationType="slide" onRequestClose={() => closeModalOnBack(closeModal)}>
         <SafeAreaView
           style={{ flex: 1, backgroundColor: theme.color.background }}
           edges={["top", "bottom"]}
@@ -195,7 +196,7 @@ export function CircuitExercisePicker({
             <Text style={[styles.title, { color: theme.color.textPrimary }]}>
               Add Exercises for {roundNumber} Round circuit
             </Text>
-            <Pressable onPress={() => setModalVisible(false)}>
+            <Pressable onPress={closeModal}>
               <Ionicons
                 name="close"
                 size={24}
@@ -254,7 +255,7 @@ export function CircuitExercisePicker({
               <Ionicons
                 name="options"
                 size={18}
-                color={theme.color.textPrimary}
+                color={activeFilterCount > 0 ? theme.color.textOnAccent : theme.color.textPrimary}
               />
               {activeFilterCount > 0 && (
                 <View
@@ -263,7 +264,7 @@ export function CircuitExercisePicker({
                     { backgroundColor: theme.color.danger },
                   ]}
                 >
-                  <Text style={styles.filterBadgeText}>
+                  <Text style={[styles.filterBadgeText, { color: theme.color.textOnDanger }]}>
                     {activeFilterCount}
                   </Text>
                 </View>
@@ -309,7 +310,7 @@ export function CircuitExercisePicker({
                       },
                     ]}
                   >
-                    <Text style={{ color: theme.color.textPrimary }}>
+                    <Text style={{ color: activeMuscle.includes(item) ? theme.color.textOnAccent : theme.color.textPrimary }}>
                       {item}
                     </Text>
                   </Pressable>
@@ -351,7 +352,7 @@ export function CircuitExercisePicker({
                       },
                     ]}
                   >
-                    <Text style={{ color: theme.color.textPrimary }}>
+                    <Text style={{ color: activeEquipment.includes(item) ? theme.color.textOnAccent : theme.color.textPrimary }}>
                       {item}
                     </Text>
                   </Pressable>
@@ -383,14 +384,14 @@ export function CircuitExercisePicker({
                   ]}
                 >
                   <Text
-                    style={{ color: theme.color.textPrimary, fontSize: 12 }}
+                    style={{ color: theme.color.textOnAccent, fontSize: 12 }}
                   >
                     {ex.name}
                   </Text>
                   <Ionicons
                     name="close"
                     size={14}
-                    color={theme.color.textPrimary}
+                    color={theme.color.textOnAccent}
                   />
                 </Pressable>
               ))}
@@ -485,16 +486,20 @@ export function CircuitExercisePicker({
                 ? "Select exercises"
                 : `${chosenExercises.length} selected`}
             </Text>
+            <ScrollView style={{maxHeight: 160}} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+              {chosenExercises.map(exercise => <TrackingCombinationPicker key={exercise.id} exercise={exercise} name={exercise.name}
+                selected={configuredUnits(exercise)} onChange={units => setTracking(previous => new Map(previous).set(exercise.id, units))} />)}
+            </ScrollView>
             <Pressable
               onPress={handleConfirm}
-              disabled={chosenExercises.length === 0}
+              disabled={!canConfirm}
               style={[
                 styles.confirmButton,
                 {
                   backgroundColor:
-                    chosenExercises.length > 0
+                    canConfirm
                       ? theme.color.accent
-                      : theme.color.input,
+                      : theme.color.disabled,
                   height: theme.spacing.buttonHeight,
                 },
               ]}
@@ -503,8 +508,8 @@ export function CircuitExercisePicker({
                 style={{
                   color:
                     chosenExercises.length > 0
-                      ? theme.color.textPrimary
-                      : theme.color.textSecondary,
+                      ? theme.color.textOnAccent
+                      : theme.color.textOnDisabled,
                   fontWeight: "700",
                 }}
               >
@@ -581,7 +586,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   filterBadgeText: {
-    color: "#fff",
     fontSize: 10,
     fontWeight: "700",
   },

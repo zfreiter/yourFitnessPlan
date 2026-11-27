@@ -8,6 +8,7 @@ import {
   Text,
   TextInput,
   Modal,
+  Keyboard,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -36,6 +37,7 @@ import {
 import { AddExerciseButton } from "./addExerciseButton";
 import { EntryMethodSelector } from "./EntryMethodSelector";
 import { SetBuilder } from "./setBuilder";
+import { closeModalOnBack } from "../../utils/modalBack";
 
 interface AddExerciseModalProps {
   WorkoutControl: Control<CreateWorkoutForm, any, CreateWorkoutForm>;
@@ -48,6 +50,10 @@ export function AddExerciseModal({
   appendExercise,
 }: AddExerciseModalProps) {
   const [modalVisible, setModalVisible] = useState<boolean>(false);
+  const closeModal = () => {
+    Keyboard.dismiss();
+    setModalVisible(false);
+  };
 
   const [selectedLoggingStyle, setSelectedLoggingStyle] = useState<
     "regular" | "superset" | "compound_set"
@@ -107,7 +113,7 @@ export function AddExerciseModal({
             },
           ]}
         >
-          <Text>+ Exercise</Text>
+          <Text style={{ color: theme.color.textOnAccent }}>+ Exercise</Text>
         </Pressable>
 
         <Modal
@@ -115,9 +121,7 @@ export function AddExerciseModal({
           transparent={true}
           visible={modalVisible}
           statusBarTranslucent={true}
-          onRequestClose={() => {
-            setModalVisible(false);
-          }}
+          onRequestClose={() => closeModalOnBack(closeModal)}
         >
           <SafeAreaView
             style={{ flex: 1, backgroundColor: theme.color.accent }}
@@ -130,7 +134,7 @@ export function AddExerciseModal({
                 backgroundColor: theme.color.background,
               }}
             >
-              <Pressable onPress={() => setModalVisible(false)}>
+              <Pressable onPress={closeModal}>
                 <MaterialIcons
                   name="cancel"
                   size={30}

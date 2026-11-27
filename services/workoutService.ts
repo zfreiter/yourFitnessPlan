@@ -6,6 +6,7 @@ import { traceWorkoutSync, syncErrorCode } from "@/utils/workoutSyncDiagnostics"
 import { serializeScheduledDate } from "@/utils/scheduledDate";
 import { normalizeExerciseOrder } from "@/utils/exerciseOrdering";
 import { assertNoEmptyCircuits } from "@/utils/circuitValidation";
+import { WorkoutConflictError, workoutBaselineSnapshot } from "@/utils/workoutBaseline";
 import {
   PerceivedEffort,
   Workout,
@@ -49,6 +50,7 @@ export interface WorkoutSaveResult {
   data?: Workout | null;
   error?: string;
   reloadError?: string;
+  conflict?: WorkoutConflictError;
 }
 
 // Persistence has already committed. A failed read must never invite another write.
@@ -93,6 +95,17 @@ const hydrateWorkouts = async (
 ): Promise<Workout[]> => {
   return mapSequential(rows, row => hydrateWorkout(row, db));
 };
+
+async function assertExpectedBaseline(
+  transaction: SQLiteDatabase, userId: string, workoutId: string, expected: string,
+) {
+  const row = await transaction.getFirstAsync<WorkoutDataRow>(
+    "SELECT * FROM workouts WHERE id = ? AND user_id = ?", [workoutId, userId],
+  );
+  if (!row || workoutBaselineSnapshot(await hydrateWorkout(row, transaction)) !== expected) {
+    throw new WorkoutConflictError();
+  }
+}
 
 type BaseWorkoutChanges = Partial<
   Pick<
@@ -614,10 +627,16 @@ export const workoutService = {
     userId: string,
     workoutId: string,
     changes: WorkoutChanges,
+    expectedBaseline: Workout,
   ): Promise<WorkoutSaveResult> => {
     try {
+      // Freeze caller-owned inputs before the first await. Never manufacture a
+      // fresh baseline here: it must describe the state the edits were based on.
+      const expected = workoutBaselineSnapshot(expectedBaseline);
+      changes = JSON.parse(JSON.stringify(changes)) as WorkoutChanges;
       await withLocalTransaction(async (transaction) => {
         await assertWorkoutOwned(transaction, userId, workoutId);
+        await assertExpectedBaseline(transaction, userId, workoutId, expected);
         // Validate the entire resulting list, not just the changed rows. This
         // catches split groups and normalizes survivors after deletion atomically.
         if (changes.exercisesToInsert.length || changes.exercisesToUpdate.length || changes.exerciseIdsToDelete.length ||
@@ -895,6 +914,7 @@ export const workoutService = {
 
       return {
         success: false,
+        ...(error instanceof WorkoutConflictError ? { conflict: error } : {}),
         error:
           error instanceof Error ? error.message : "Failed to update workout",
       };
@@ -978,10 +998,13 @@ export const workoutService = {
     userId: string,
     workoutId: string,
     workoutType: WorkoutType,
-  ): Promise<{ success: boolean; error?: string }> => {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> => {
     try {
+      const expected = workoutBaselineSnapshot(expectedBaseline);
       await withLocalTransaction(async (transaction) => {
         await assertWorkoutOwned(transaction, userId, workoutId);
+        await assertExpectedBaseline(transaction, userId, workoutId, expected);
         await transaction.runAsync(`UPDATE workouts SET type = ? WHERE id = ? AND user_id = ?`, [
           workoutType,
           workoutId,
@@ -1000,7 +1023,7 @@ export const workoutService = {
       return { success: true };
     } catch (error) {
       console.error("Error updating workout type:", error);
-      return { success: false, error: "Failed to update workout type" };
+      return { success: false, error: error instanceof Error ? error.message : "Failed to update workout type", ...(error instanceof WorkoutConflictError ? { conflict: error } : {}) };
     }
   },
 
@@ -1008,12 +1031,15 @@ export const workoutService = {
     userId: string,
     workoutId: string,
     details: { name?: string; description?: string },
-  ): Promise<{ success: boolean; error?: string }> => {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> => {
     try {
+      const expected = workoutBaselineSnapshot(expectedBaseline);
       if (details.name && details.description) {
         const { name, description } = details;
         await withLocalTransaction(async (transaction) => {
           await assertWorkoutOwned(transaction, userId, workoutId);
+          await assertExpectedBaseline(transaction, userId, workoutId, expected);
           await transaction.runAsync(
             `UPDATE workouts SET name = ?, description = ? WHERE id = ? AND user_id = ?`,
             [name, description, workoutId, userId],
@@ -1036,7 +1062,7 @@ export const workoutService = {
       return { success: true };
     } catch (error) {
       console.error("Error updating workout field:", error);
-      return { success: false, error: "Failed to update workout field" };
+      return { success: false, error: error instanceof Error ? error.message : "Failed to update workout field", ...(error instanceof WorkoutConflictError ? { conflict: error } : {}) };
     }
   },
 
@@ -1045,8 +1071,10 @@ export const workoutService = {
     workoutId: string,
     fieldName: string,
     value: string,
-  ): Promise<{ success: boolean; error?: string }> => {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> => {
     try {
+      const expected = workoutBaselineSnapshot(expectedBaseline);
       if (fieldName === "scheduled_datetime") value = serializeScheduledDate(value);
       const allowedFields = new Set([
         "name", "description", "type", "scheduled_datetime", "duration",
@@ -1057,6 +1085,7 @@ export const workoutService = {
       }
       await withLocalTransaction(async (transaction) => {
         await assertWorkoutOwned(transaction, userId, workoutId);
+        await assertExpectedBaseline(transaction, userId, workoutId, expected);
         await transaction.runAsync(`UPDATE workouts SET ${fieldName} = ? WHERE id = ? AND user_id = ?`, [
           value,
           workoutId,
@@ -1076,7 +1105,7 @@ export const workoutService = {
       return { success: true };
     } catch (error) {
       console.error("Error updating workout field:", error);
-      return { success: false, error: "Failed to update workout field" };
+      return { success: false, error: error instanceof Error ? error.message : "Failed to update workout field", ...(error instanceof WorkoutConflictError ? { conflict: error } : {}) };
     }
   },
 
@@ -1084,7 +1113,8 @@ export const workoutService = {
     userId: string,
     updatedWorkout: Partial<Workout>,
     workoutId: string,
-  ): Promise<{ success: boolean; error?: string }> => {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> => {
     console.log(
       "userId, workoutId in updateBaseWorkoutFields: ",
       userId,
@@ -1096,8 +1126,10 @@ export const workoutService = {
     );
     const { name, description, duration } = updatedWorkout;
     try {
+      const expected = workoutBaselineSnapshot(expectedBaseline);
       await withLocalTransaction(async (transaction) => {
         await assertWorkoutOwned(transaction, userId, workoutId);
+        await assertExpectedBaseline(transaction, userId, workoutId, expected);
         await transaction.runAsync(
           `UPDATE workouts SET name = ?, description = ?, duration = ? WHERE id = ? AND user_id = ?`,
           [name ?? "", description ?? "", duration ?? 0, workoutId, userId],
@@ -1121,7 +1153,7 @@ export const workoutService = {
       return { success: true };
     } catch (error) {
       console.error("Error updating workout field:", error);
-      return { success: false, error: "Failed to update workout field" };
+      return { success: false, error: error instanceof Error ? error.message : "Failed to update workout field", ...(error instanceof WorkoutConflictError ? { conflict: error } : {}) };
     }
   },
 
@@ -1130,10 +1162,13 @@ export const workoutService = {
     workoutId: string,
     isCompleted: boolean,
     completed_at: string | null,
-  ): Promise<{ success: boolean; error?: string }> => {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> => {
     try {
+      const expected = workoutBaselineSnapshot(expectedBaseline);
       await withLocalTransaction(async (transaction) => {
         await assertWorkoutOwned(transaction, userId, workoutId);
+        await assertExpectedBaseline(transaction, userId, workoutId, expected);
         await transaction.runAsync(
           "UPDATE workouts SET is_completed = ?, completed_at = ? WHERE id = ? AND user_id = ?",
           [isCompleted, completed_at, workoutId, userId],
@@ -1152,7 +1187,7 @@ export const workoutService = {
       return { success: true };
     } catch (error) {
       console.error("Error updating workout field:", error);
-      return { success: false, error: "Failed to update workout field" };
+      return { success: false, error: error instanceof Error ? error.message : "Failed to update workout field", ...(error instanceof WorkoutConflictError ? { conflict: error } : {}) };
     }
   },
 

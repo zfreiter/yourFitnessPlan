@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 import { assertNoEmptyCircuits, emptyCircuitMessages } from "@/utils/circuitValidation";
 import { useColorTheme } from "@/context/colorThemeContext";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFormContext, useWatch } from "react-hook-form";
 import {
   CreateWorkoutForm,
@@ -37,12 +36,34 @@ const convertFormToWorkout = (
   };
 };
 
-export function CreateWorkoutButton({}) {
+function ValidationMessages({ messages }: { messages: string[] }) {
   const { theme } = useColorTheme();
-  const { user } = useAuth();
+  return <>{messages.map(message => <Text key={message} accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.color.danger }}>{message}</Text>)}</>;
+}
+
+// Screen-level messages scroll with the form instead of growing the fixed footer.
+export function CreateWorkoutValidationMessages() {
+  const { control } = useFormContext<CreateWorkoutForm>();
+  const [exercises, circuits] = useWatch({ control, name: ["exercises", "circuit_rounds"] });
+  return <ValidationMessages messages={emptyCircuitMessages(exercises, circuits)} />;
+}
+
+type DraftRecovery = {
+  busy: boolean;
+  onSaveStart: () => void;
+  onSaveEnd: () => void;
+  onCommitted: () => Promise<void> | undefined;
+};
+
+export function CreateWorkoutButton({ showValidationMessages = true, draftRecovery }: {
+  showValidationMessages?: boolean;
+  draftRecovery?: DraftRecovery;
+}) {
+  const { theme } = useColorTheme();
+  const { user, sessionKey, isCurrentSession } = useAuth();
   const { insertWorkout, reportCommittedReloadFailure, pendingCommittedReloads, workouts } = useWorkout();
-  const isCurrent = useSessionLifetime();
-  const insets = useSafeAreaInsets();
+  const isMountedSession = useSessionLifetime();
+  const isCurrent = () => isMountedSession() && (!isCurrentSession || (!!user?.id && isCurrentSession(user.id, sessionKey)));
   const router = useRouter();
 
   const { control, getValues } = useFormContext<CreateWorkoutForm>();
@@ -55,10 +76,10 @@ export function CreateWorkoutButton({}) {
   const committed = useRef(false);
   const [isCommitted, setIsCommitted] = useState(false);
   const alreadyCommitted = isCommitted || pendingCommittedReloads?.includes(workoutId) || workouts?.some(workout => workout.id === workoutId);
-  const disabled = !hasName || messages.length > 0 || isSubmitting || !!alreadyCommitted;
+  const disabled = !hasName || messages.length > 0 || isSubmitting || !!alreadyCommitted || !!draftRecovery?.busy;
 
   const submitWorkout = async () => {
-    if (!isCurrent() || submitting.current || committed.current || alreadyCommitted) return;
+    if (!isCurrent() || submitting.current || committed.current || alreadyCommitted || draftRecovery?.busy) return;
     if (!user?.id) { traceUi("create-workout", "guard", { reason: "no-user" }); return; }
 
     const workout = JSON.parse(JSON.stringify(convertFormToWorkout(getValues(), user.id))) as Workout;
@@ -110,6 +131,7 @@ export function CreateWorkoutButton({}) {
     submitting.current = true;
     setIsSubmitting(true);
     try {
+      draftRecovery?.onSaveStart();
       const result = await runUiAction("create-workout.sqlite", () => workoutService.insertWorkout(workout, user.id));
 
       if (!isCurrent()) return;
@@ -123,19 +145,24 @@ export function CreateWorkoutButton({}) {
 
       // update context
       setIsCommitted(true);
+      await draftRecovery?.onCommitted();
+      if (!isCurrent()) return;
       if (result.data) insertWorkout(result.data);
       else reportCommittedReloadFailure?.(workout);
       // navigate to home
       runUiAction("create-workout.navigation", () => router.push("/(app)/main/home"), { destination: "/(app)/main/home" });
     } finally {
       submitting.current = false;
-      if (isCurrent()) setIsSubmitting(false);
+      if (isCurrent()) {
+        draftRecovery?.onSaveEnd();
+        setIsSubmitting(false);
+      }
     }
   };
 
   return (
-    <View style={{ marginTop: "auto", marginBottom: insets.bottom + 16, gap: 8 }}>
-      {messages.map(message => <Text key={message} accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.color.danger }}>{message}</Text>)}
+    <View testID="create-workout-footer" style={{ flexShrink: 0, paddingVertical: 16, gap: 8 }}>
+      {showValidationMessages && <ValidationMessages messages={messages} />}
       <Pressable
         {...uiPressEvents("create-workout")}
         onPress={() => runUiAction("create-workout", submitWorkout)}
@@ -152,7 +179,7 @@ export function CreateWorkoutButton({}) {
           },
         ]}
       >
-        <Text style={{ color: theme.color.textPrimary }}>Create workout</Text>
+        <Text style={{ color: disabled ? theme.color.textOnDisabled : theme.color.textOnAccent }}>Create workout</Text>
       </Pressable>
     </View>
   );

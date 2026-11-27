@@ -1,0 +1,516 @@
+[
+  {
+    "version": 1,
+    "mutationId": "00000000-0000-4000-8000-000000000101",
+    "operation": "create",
+    "baseRevision": 0,
+    "template": {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "name": "Fixture strength",
+      "description": null,
+      "workoutType": "strength",
+      "payloadVersion": 1,
+      "content": {
+        "version": 1,
+        "name": "Baseline",
+        "description": null,
+        "workoutType": "strength",
+        "duration": null,
+        "circuit_rounds": [],
+        "exercises": [
+          {
+            "key": "exercise:1",
+            "exercise_name": "a",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 0,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "group:1",
+            "group_type": "superset",
+            "circuit_key": null,
+            "round_number": null,
+            "sets": []
+          },
+          {
+            "key": "exercise:2",
+            "exercise_name": "b",
+            "description": null,
+            "exercise_id": "catalog",
+            "exercise_order": 1,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "group:1",
+            "group_type": "superset",
+            "circuit_key": null,
+            "round_number": null,
+            "sets": [
+              {
+                "key": "set:1",
+                "reps": 9,
+                "weight": null,
+                "time": 30,
+                "distance": 1.5,
+                "is_warmup": 0,
+                "is_max": 1,
+                "set_order": 1
+              }
+            ]
+          }
+        ],
+        "cardio_entries": [
+          {
+            "key": "cardio:1",
+            "activity": "sprint",
+            "mode": "intervals",
+            "duration": 10,
+            "distance": 1.2,
+            "calories": 90,
+            "heart_rate_zone": "z4",
+            "is_finisher": 1,
+            "notes": "Finisher",
+            "entry_order": 1,
+            "intervals": [
+              {
+                "key": "interval:1",
+                "work_duration": 30,
+                "rest_duration": 15,
+                "distance": 0.2,
+                "calories": 10,
+                "notes": "Fast",
+                "interval_order": 1
+              }
+            ]
+          }
+        ]
+      },
+      "revision": 1,
+      "revisionId": "00000000-0000-4000-8000-000000000100",
+      "serverRevision": null,
+      "createdAt": "2035-04-07T12:00:00.000Z",
+      "updatedAt": "2035-04-07T12:00:00.000Z",
+      "deletedAt": null
+    }
+  },
+  {
+    "version": 1,
+    "mutationId": "00000000-0000-4000-8000-000000000103",
+    "operation": "create",
+    "baseRevision": 0,
+    "template": {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "name": "Fixture cardio",
+      "description": null,
+      "workoutType": "cardio",
+      "payloadVersion": 1,
+      "content": {
+        "version": 1,
+        "name": "Baseline",
+        "description": "Details",
+        "workoutType": "cardio",
+        "duration": 35,
+        "circuit_rounds": [],
+        "exercises": [],
+        "cardio_entries": [
+          {
+            "key": "cardio:1",
+            "activity": "sprint",
+            "mode": "intervals",
+            "duration": 10,
+            "distance": 1.2,
+            "calories": 90,
+            "heart_rate_zone": null,
+            "is_finisher": 1,
+            "notes": "Finisher",
+            "entry_order": 1,
+            "intervals": [
+              {
+                "key": "interval:1",
+                "work_duration": 30,
+                "rest_duration": 15,
+                "distance": 0.2,
+                "calories": 10,
+                "notes": null,
+                "interval_order": 1
+              },
+              {
+                "key": "interval:2",
+                "work_duration": 45.5,
+                "rest_duration": 15,
+                "distance": null,
+                "calories": 10,
+                "notes": null,
+                "interval_order": 2
+              }
+            ]
+          },
+          {
+            "key": "cardio:2",
+            "activity": "sprint",
+            "mode": "simple",
+            "duration": 10,
+            "distance": 1.2,
+            "calories": 90,
+            "heart_rate_zone": null,
+            "is_finisher": 1,
+            "notes": "Finisher",
+            "entry_order": 2,
+            "intervals": []
+          }
+        ]
+      },
+      "revision": 1,
+      "revisionId": "00000000-0000-4000-8000-000000000102",
+      "serverRevision": null,
+      "createdAt": "2035-04-07T12:00:01.000Z",
+      "updatedAt": "2035-04-07T12:00:01.000Z",
+      "deletedAt": null
+    }
+  },
+  {
+    "version": 1,
+    "mutationId": "00000000-0000-4000-8000-000000000105",
+    "operation": "create",
+    "baseRevision": 0,
+    "template": {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "name": "Fixture circuit",
+      "description": null,
+      "workoutType": "circuit",
+      "payloadVersion": 1,
+      "content": {
+        "version": 1,
+        "name": "Baseline",
+        "description": "Details",
+        "workoutType": "circuit",
+        "duration": 35,
+        "circuit_rounds": [
+          {
+            "key": "circuit:1",
+            "round_number": 3,
+            "rest_after_round": 0,
+            "notes": "Round notes"
+          },
+          {
+            "key": "circuit:2",
+            "round_number": 5,
+            "rest_after_round": 12.5,
+            "notes": null
+          }
+        ],
+        "exercises": [
+          {
+            "key": "exercise:1",
+            "exercise_name": "a",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 0,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:1",
+            "group_type": "circuit",
+            "circuit_key": "circuit:1",
+            "round_number": 3,
+            "sets": [
+              {
+                "key": "set:1",
+                "reps": 8,
+                "weight": 42.5,
+                "time": 30,
+                "distance": 1.5,
+                "is_warmup": 1,
+                "is_max": 0,
+                "set_order": 1
+              }
+            ]
+          },
+          {
+            "key": "exercise:2",
+            "exercise_name": "b",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 1,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:1",
+            "group_type": "circuit",
+            "circuit_key": "circuit:1",
+            "round_number": 3,
+            "sets": [
+              {
+                "key": "set:2",
+                "reps": 9,
+                "weight": 42.5,
+                "time": 30,
+                "distance": 1.5,
+                "is_warmup": 0,
+                "is_max": 1,
+                "set_order": 1
+              }
+            ]
+          },
+          {
+            "key": "exercise:3",
+            "exercise_name": "a",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 2,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:2",
+            "group_type": "circuit",
+            "circuit_key": "circuit:2",
+            "round_number": 5,
+            "sets": []
+          }
+        ],
+        "cardio_entries": [
+          {
+            "key": "cardio:1",
+            "activity": "sprint",
+            "mode": "intervals",
+            "duration": 10,
+            "distance": 1.2,
+            "calories": 90,
+            "heart_rate_zone": "z4",
+            "is_finisher": 1,
+            "notes": "Finisher",
+            "entry_order": 1,
+            "intervals": [
+              {
+                "key": "interval:1",
+                "work_duration": 30,
+                "rest_duration": 15,
+                "distance": 0.2,
+                "calories": 10,
+                "notes": "Fast",
+                "interval_order": 1
+              }
+            ]
+          }
+        ]
+      },
+      "revision": 1,
+      "revisionId": "00000000-0000-4000-8000-000000000104",
+      "serverRevision": null,
+      "createdAt": "2035-04-07T12:00:02.000Z",
+      "updatedAt": "2035-04-07T12:00:02.000Z",
+      "deletedAt": null
+    }
+  },
+  {
+    "version": 1,
+    "mutationId": "00000000-0000-4000-8000-000000000107",
+    "operation": "delete",
+    "baseRevision": 1,
+    "template": {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "userId": "00000000-0000-4000-8000-000000000001",
+      "name": "Fixture circuit",
+      "description": null,
+      "workoutType": "circuit",
+      "payloadVersion": 1,
+      "content": {
+        "version": 1,
+        "name": "Baseline",
+        "description": "Details",
+        "workoutType": "circuit",
+        "duration": 35,
+        "circuit_rounds": [
+          {
+            "key": "circuit:1",
+            "round_number": 3,
+            "rest_after_round": 0,
+            "notes": "Round notes"
+          },
+          {
+            "key": "circuit:2",
+            "round_number": 5,
+            "rest_after_round": 12.5,
+            "notes": null
+          }
+        ],
+        "exercises": [
+          {
+            "key": "exercise:1",
+            "exercise_name": "a",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 0,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:1",
+            "group_type": "circuit",
+            "circuit_key": "circuit:1",
+            "round_number": 3,
+            "sets": [
+              {
+                "key": "set:1",
+                "reps": 8,
+                "weight": 42.5,
+                "time": 30,
+                "distance": 1.5,
+                "is_warmup": 1,
+                "is_max": 0,
+                "set_order": 1
+              }
+            ]
+          },
+          {
+            "key": "exercise:2",
+            "exercise_name": "b",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 1,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:1",
+            "group_type": "circuit",
+            "circuit_key": "circuit:1",
+            "round_number": 3,
+            "sets": [
+              {
+                "key": "set:2",
+                "reps": 9,
+                "weight": 42.5,
+                "time": 30,
+                "distance": 1.5,
+                "is_warmup": 0,
+                "is_max": 1,
+                "set_order": 1
+              }
+            ]
+          },
+          {
+            "key": "exercise:3",
+            "exercise_name": "a",
+            "description": "Movement",
+            "exercise_id": "catalog",
+            "exercise_order": 2,
+            "validUnits": [
+              "reps",
+              "weight",
+              "time",
+              "distance"
+            ],
+            "musclesTargeted": [
+              "legs"
+            ],
+            "equipment": [
+              "barbell"
+            ],
+            "group_key": "circuit:2",
+            "group_type": "circuit",
+            "circuit_key": "circuit:2",
+            "round_number": 5,
+            "sets": []
+          }
+        ],
+        "cardio_entries": [
+          {
+            "key": "cardio:1",
+            "activity": "sprint",
+            "mode": "intervals",
+            "duration": 10,
+            "distance": 1.2,
+            "calories": 90,
+            "heart_rate_zone": "z4",
+            "is_finisher": 1,
+            "notes": "Finisher",
+            "entry_order": 1,
+            "intervals": [
+              {
+                "key": "interval:1",
+                "work_duration": 30,
+                "rest_duration": 15,
+                "distance": 0.2,
+                "calories": 10,
+                "notes": "Fast",
+                "interval_order": 1
+              }
+            ]
+          }
+        ]
+      },
+      "revision": 2,
+      "revisionId": "00000000-0000-4000-8000-000000000106",
+      "serverRevision": null,
+      "createdAt": "2035-04-07T12:00:02.000Z",
+      "updatedAt": "2035-04-07T12:00:03.000Z",
+      "deletedAt": "2035-04-07T12:00:03.000Z"
+    }
+  }
+]

@@ -10,6 +10,7 @@ import { Workout } from "@/types/interfaces/types";
 import { CircuitBuilder } from "../circuitBuilder";
 import { ExerciseCard } from "../exerciseCard";
 import { SetCardEditor } from "../setCardEditor";
+import { AddCircuitModal } from "../addCircuitModal";
 import { WorkoutSessionProvider, useWorkoutSession, WorkoutSessionContextType } from "@/context/WorkoutSessionContext";
 import { workoutService } from "@/services/workoutService";
 import { exerciseService } from "@/services/exerciseService";
@@ -45,7 +46,7 @@ function fixture(sizes = [2, 1, 3]): Workout {
 }
 const host = (name: string) => name as Parameters<TestRenderer.ReactTestInstance["findByType"]>[0];
 const trees: TestRenderer.ReactTestRenderer[] = [];
-function mount(workout = fixture(), saved = false) {
+function mount(workout = fixture(), saved = false, includeStrength = false, groupedPresentation = false, templateEditing = false) {
   let form!: UseFormReturn<Workout>;
   let session!: WorkoutSessionContextType;
   function Probe() { session = useWorkoutSession(); return null; }
@@ -53,7 +54,7 @@ function mount(workout = fixture(), saved = false) {
     form = useForm<Workout>({ defaultValues: workout });
     return <FormProvider {...form}>{saved
       ? <WorkoutSessionProvider workout={workout}><CircuitBuilder /><Probe /></WorkoutSessionProvider>
-      : <CircuitBuilder />}</FormProvider>;
+      : <CircuitBuilder groupedPresentation={groupedPresentation} templateEditing={templateEditing} renderAddExercise={includeStrength ? () => null : undefined} />}</FormProvider>;
   }
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => { tree = TestRenderer.create(<Harness /> as Parameters<typeof TestRenderer.create>[0]); });
@@ -95,6 +96,23 @@ it("moves differently sized circuits up and down in creation without changing ID
   expect(workoutService.updateWorkout).not.toHaveBeenCalled(); expect(workoutService.insertWorkout).not.toHaveBeenCalled();
 });
 
+it("moves a circuit past a strength group in a mixed Create Workout draft", () => {
+  const workout = fixture([2, 2]);
+  workout.circuit_rounds.pop();
+  workout.exercises.slice(2).forEach(exercise => {
+    exercise.group_type = "compound_set";
+    exercise.group_id = "pair";
+    exercise.circuit_id = null;
+    exercise.round_number = null;
+  });
+  const { tree, form } = mount(workout, false, true);
+  move(tree, "Move Circuit 1 down");
+  expect(memberIds(form)).toEqual(["exercise-1-0", "exercise-1-1", "exercise-0-0", "exercise-0-1"]);
+  expect(form.getValues("exercises.0.group_id")).toBe("pair");
+  expect(form.getValues("exercises.2.circuit_id")).toBe("circuit-0");
+  expect(form.getValues("circuit_rounds")).toEqual(workout.circuit_rounds);
+});
+
 it("renders exactly one accessible chevron pair per circuit on its heading row with disabled boundaries", () => {
   const { tree } = mount();
   expect(buttons(tree)).toHaveLength(6);
@@ -120,7 +138,7 @@ it("preserves nested set editing and individual exercise deletion after moving a
   const movedCard = cards(tree).find(node => node.props.exercise.id === "exercise-2-2")!;
   expect(movedCard.findAllByType(host("TextInput")).map(node => node.props.value)).toEqual(["22", "23", "24"]);
   act(() => { movedCard.findAllByType(host("TextInput"))[2].props.onChangeText("123"); });
-  act(() => movedCard.findAllByType(SetCardEditor)[0].findByType(host("Pressable")).props.onPress());
+  act(() => movedCard.findAllByType(SetCardEditor)[0].findByProps({ accessibilityLabel: "Remove set 1" }).props.onPress());
   const removeExercise = cards(tree).find(node => node.props.exercise.id === "exercise-2-0")!
     .findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === "Delete exercise-2-0")!;
   expect(removeExercise.findAll(node => Object.is(node.type, Ionicons))[0].props).toMatchObject({ name: "trash-outline", color: "#d00" });
@@ -138,6 +156,7 @@ it("preserves nested set editing and individual exercise deletion after moving a
 
 it("marks saved circuit movement dirty and persists only through explicit save, reopening with the saved grouping", async () => {
   const original = fixture(); const mounted = mount(original, true);
+  await act(async () => {});
   expect(mounted.session.isUpdateNeeded).toBe(false);
   move(mounted.tree, "Move Circuit 1 down");
   expect(mounted.session.isUpdateNeeded).toBe(true); expect(workoutService.updateWorkout).not.toHaveBeenCalled();
@@ -150,7 +169,9 @@ it("marks saved circuit movement dirty and persists only through explicit save, 
     .toEqual([["exercise-1-0", 0], ["exercise-0-0", 1], ["exercise-0-1", 2]]);
   expect([changes.setsToInsert, changes.setsToUpdate, changes.setIdsToDelete,
     changes.circuitRoundsToInsert, changes.circuitRoundsToUpdate, changes.circuitRoundIdsToDelete]).toEqual([[], [], [], [], [], []]);
+  act(() => mounted.tree.unmount());
   const reopened = mount(saved, true);
+  await act(async () => {});
   expect(reopened.session.isUpdateNeeded).toBe(false);
   expect(memberIds(reopened.form)).toEqual(memberIds(mounted.form));
   expect(buttons(reopened.tree)).toHaveLength(6);
@@ -166,8 +187,9 @@ it("marks saved circuit movement dirty and persists only through explicit save, 
   expect(workoutService.updateWorkout).toHaveBeenCalledTimes(1);
 });
 
-it("clears reorder dirty state when a circuit move is undone", () => {
+it("clears reorder dirty state when a circuit move is undone", async () => {
   const mounted = mount(fixture(), true);
+  await act(async () => {});
   move(mounted.tree, "Move Circuit 1 down"); expect(mounted.session.isUpdateNeeded).toBe(true);
   move(mounted.tree, "Move Circuit 2 up"); expect(mounted.session.isUpdateNeeded).toBe(false);
   expect(workoutService.updateWorkout).not.toHaveBeenCalled();
@@ -228,6 +250,60 @@ it.each(["light", "dark"] as const)("renders consistent, contrasting circuit col
   jest.mocked(useColorTheme).mockReturnValue(originalTheme);
 });
 
+it.each(["light", "dark"] as const)("groups every member and keeps distinct accents in the %s template editor", scheme => {
+  const originalTheme = useColorTheme();
+  const surface = tokens[scheme].surface;
+  jest.mocked(useColorTheme).mockReturnValue({theme: {color: tokens[scheme], spacing: tokens.spacing, fonts: tokens.fonts}} as ReturnType<typeof useColorTheme>);
+  const workout = fixture([2, 2, 0]);
+  const second = workout.circuit_rounds[1];
+  workout.exercises.filter(row => row.circuit_id === second.id).forEach(row => {
+    row.circuit_id = row.group_id = "circuit-6";
+  });
+  second.id = "circuit-6";
+  expect(circuitColor("circuit-0", surface)).toBe(circuitColor(second.id, surface));
+  const {tree, form} = mount(workout, false, false, true, true);
+  const group = (id: string) => tree.root.findByProps({testID: `circuit-group-${id}`});
+  const accent = (id: string) => group(id).props.style[1].borderColor;
+  const ids = workout.circuit_rounds.map(circuit => circuit.id);
+  const before = ids.map(accent);
+  expect(new Set(before).size).toBe(3);
+  expect(group(ids[0]).findAllByType(ExerciseCard).map(card => card.props.exercise.id)).toEqual(["exercise-0-0", "exercise-0-1"]);
+  expect(group(ids[1]).findAllByType(ExerciseCard).map(card => card.props.exercise.id)).toEqual(["exercise-1-0", "exercise-1-1"]);
+  ids.forEach((id, index) => {
+    const container = group(id);
+    const heading = container.findAllByType(host("Text")).find(node => node.props.accessibilityRole === "header")!;
+    expect(heading.props.style[1].color).toBe(before[index]);
+    expect(container.props.style[1].backgroundColor).toBe(surface);
+    const add = container.findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === `Add exercises to Circuit ${index + 1}`)!;
+    expect(add.props.accessibilityRole).toBe("button");
+    expect(add.props.style({pressed: false}).at(-1)).toMatchObject({borderColor: before[index], borderWidth: 2, backgroundColor: surface});
+    expect(add.findAll(node => Object.is(node.type, Ionicons))[0].props).toMatchObject({name: "add", color: before[index]});
+    expect(add.findByType(host("Text")).props.style.at(-1).color).toBe(before[index]);
+  });
+  const addToSecond = group(ids[1]).findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === "Add exercises to Circuit 2")!;
+  act(() => addToSecond.props.onPress());
+  expect(tree.root.findByType(AddCircuitModal).props.addingToCircuit.id).toBe(second.id);
+  act(() => tree.root.findByType(AddCircuitModal).props.onClosed());
+  act(() => form.setValue("circuit_rounds.0.notes", "Updated notes"));
+  move(tree, "Move Circuit 1 down");
+  expect(ids.map(accent)).toEqual(before);
+  expect(memberIds(form)).toEqual(["exercise-1-0", "exercise-1-1", "exercise-0-0", "exercise-0-1"]);
+  jest.mocked(useColorTheme).mockReturnValue(originalTheme);
+});
+
+it("places the Create Workout refill button inside the empty circuit and opens the existing picker", () => {
+  const originalTheme = useColorTheme();
+  jest.mocked(useColorTheme).mockReturnValue({theme: {color: tokens.light, spacing: tokens.spacing, fonts: tokens.fonts}} as ReturnType<typeof useColorTheme>);
+  const {tree} = mount(fixture([2, 0]), false, true, true);
+  const group = tree.root.findByProps({testID: "circuit-group-circuit-0"});
+  expect(group.findAllByType(ExerciseCard)).toHaveLength(2);
+  const empty = tree.root.findByProps({testID: "circuit-group-circuit-1"});
+  const refill = empty.findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === "Add exercises to Circuit 2")!;
+  act(() => refill.props.onPress());
+  expect(tree.root.findByType(AddCircuitModal).props.emptyCircuit.id).toBe("circuit-1");
+  jest.mocked(useColorTheme).mockReturnValue(originalTheme);
+});
+
 
 function deleteCircuit(tree: TestRenderer.ReactTestRenderer, label: string, confirm = true) {
   const button = tree.root.findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === `Delete ${label}`)!;
@@ -239,6 +315,7 @@ function deleteCircuit(tree: TestRenderer.ReactTestRenderer, label: string, conf
 }
 it("deletes a saved circuit only on explicit save, preserving other circuits, colors and sets", async () => {
   const original = fixture(); const mounted = mount(original, true);
+  await act(async () => {});
   const colors = new Map(cards(mounted.tree).map(card => [card.props.exercise.id, card.findAllByType(host("View"))[0].props.style[1].borderColor]));
   deleteCircuit(mounted.tree, "Circuit 2", false);
   expect(mounted.session.isUpdateNeeded).toBe(false);
@@ -260,6 +337,7 @@ it("deletes a saved circuit only on explicit save, preserving other circuits, co
 });
 it("retains metadata when the last member is individually removed and blocks explicit save", async () => {
   const original = fixture([1]); const mounted = mount(original, true);
+  await act(async () => {});
   act(() => cards(mounted.tree)[0].props.onDelete());
   expect(mounted.form.getValues("exercises")).toEqual([]);
   expect(mounted.form.getValues("circuit_rounds")).toEqual(original.circuit_rounds);

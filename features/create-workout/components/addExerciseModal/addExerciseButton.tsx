@@ -65,12 +65,12 @@ export function AddExerciseButton({
           marginBottom: theme.spacing.headerBottomMargin,
           height: theme.spacing.buttonHeight,
           backgroundColor: disabled ? theme.color.disabled : theme.color.accent,
-          opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
+          opacity: pressed ? 0.8 : 1,
           borderColor: theme.color.border,
         },
       ]}
     >
-      <Text style={{ color: theme.color.textPrimary }}>Add exercise(s)</Text>
+      <Text style={{ color: disabled ? theme.color.textOnDisabled : theme.color.textOnAccent }}>Add exercise(s)</Text>
     </Pressable>
   );
 }

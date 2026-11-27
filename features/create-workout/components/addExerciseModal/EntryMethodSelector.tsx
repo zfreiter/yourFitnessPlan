@@ -53,8 +53,8 @@ export function EntryMethodSelector({
                   {
                     color:
                       entryMethodSelector === option
-                        ? theme.color.textPrimary
-                        : theme.color.textSecondary,
+                        ? theme.color.textOnAccent
+                        : theme.color.textPrimary,
                   },
                 ]}
               >

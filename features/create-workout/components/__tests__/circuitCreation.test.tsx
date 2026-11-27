@@ -11,7 +11,7 @@ import { AddCircuitButton } from "../addCircuitModal/addCircuitButton";
 
 // Native modals can unmount their contents on close. Keeping hidden children
 // mounted here masks missed RHF notifications from hooks inside the modal.
-jest.mock("react-native", () => ({ Alert: { alert: jest.fn() }, View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", FlatList: "FlatList", Modal: ({ children, ...props }: any) => require("react").createElement("Modal", props, props.visible ? children : null), ScrollView: "ScrollView", KeyboardAvoidingView: "KeyboardAvoidingView", Platform: { OS: "ios" }, StyleSheet: { create: (value: unknown) => value } }));
+jest.mock("react-native", () => ({ Keyboard: { dismiss: jest.fn() }, Alert: { alert: jest.fn() }, View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", FlatList: "FlatList", Modal: ({ children, ...props }: any) => require("react").createElement("Modal", props, props.visible ? children : null), ScrollView: "ScrollView", KeyboardAvoidingView: "KeyboardAvoidingView", Platform: { OS: "ios" }, StyleSheet: { create: (value: unknown) => value } }));
 jest.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("@expo/vector-icons/MaterialIcons", () => () => null);
@@ -139,9 +139,15 @@ it("edits a draft with duplicate catalog selections, preserving the other instan
   const before = draftValues();
   expect(before.map(exercise => exercise.exercise_id)).toEqual(["catalog", "catalog"]);
   expect(before[0].id).not.toBe(before[1].id);
-  expect(before[0].sets[0].id).not.toBe(before[1].sets[0].id);
+  expect(before.map(exercise => exercise.sets)).toEqual([[], []]);
+  const setAction = (label: string) => act(() => tree.root.findByProps({accessibilityLabel: label}).props.onPress());
+  setAction("Add set to Squat, selection 1");
+  setAction("Add set to Squat, selection 2");
+  expect(draftValues()[0].sets[0].id).not.toBe(draftValues()[1].sets[0].id);
+  setAction("Remove set from Squat, selection 1");
+  expect(draftValues()[0]).toMatchObject({id: before[0].id, sets: []});
   const inputs = tree.root.findByType(ExerciseSetFields).findAllByType(host("TextInput"));
-  await act(async () => { await inputs[1].props.onChangeText("27"); });
+  await act(async () => { await inputs[0].props.onChangeText("27"); });
   const remaining = JSON.parse(JSON.stringify(draftValues()[1]));
   const remove = tree.root.findAllByType(host("Pressable")).find(node => node.props.accessibilityLabel === "Remove Squat, selection 1")!;
   expect(remove.props.accessibilityRole).toBe("button");
@@ -157,6 +163,7 @@ it("edits a draft with duplicate catalog selections, preserving the other instan
   expect(form.getValues("exercises")).toHaveLength(3);
   expect(form.getValues("exercises.0")).toEqual(saved.exercises[0]);
   expect(form.getValues("exercises.1.sets.0.reps")).toBe(27);
+  expect(form.getValues("exercises.2.sets")).toEqual([]);
   open(); empty();
 });
 

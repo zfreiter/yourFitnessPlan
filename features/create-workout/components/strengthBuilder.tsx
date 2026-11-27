@@ -3,23 +3,29 @@ import React from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { useColorTheme } from "@/context/colorThemeContext";
 import { useFormContext, useWatch } from "react-hook-form";
-import { CreateWorkoutForm } from "@/types/interfaces/types";
+import { CreateWorkoutForm, Exercise } from "@/types/interfaces/types";
 import { buildExerciseMovementBlocks, ExerciseMovementBlock } from "@/utils/exerciseOrdering";
 import { AddExerciseModal } from "./addExerciseModal";
 import { ExerciseCard } from "./exerciseCard";
 import { useWorkoutExercisesFieldArray } from "@/hooks/useCreateWorkoutExercisesFieldArray";
+import type { ExerciseLayoutHandler } from "@/hooks/useExerciseReorderScroll";
 
 interface StrengthBuilderProps {
+  templateEditing?: boolean;
+  trackingCatalog?: ReadonlyMap<string, Exercise>;
   activeSave?: () => Promise<void>;
+  onExerciseMoved?: (id: string) => void;
+  onExerciseLayout?: ExerciseLayoutHandler;
 }
 
-export function StrengthBuilder({ activeSave }: StrengthBuilderProps) {
+export function StrengthBuilder({ activeSave, onExerciseMoved, onExerciseLayout, templateEditing, trackingCatalog }: StrengthBuilderProps) {
   const { control } = useFormContext<CreateWorkoutForm>();
   const { theme } = useColorTheme();
 
   const {
     fields: workoutExercises,
     remove: removeExercise,
+    removeTemplateExercise,
     append: appendExercise,
     moveStrengthBlock,
   } = useWorkoutExercisesFieldArray();
@@ -69,7 +75,10 @@ export function StrengthBuilder({ activeSave }: StrengthBuilderProps) {
               key={field.id} // keep stable key from fields
               exercise={exercise} // use live form value
               exerciseOrder={index}
-              onDelete={() => removeExercise(index)}
+              onExerciseLayout={onExerciseLayout}
+              templateEditing={templateEditing}
+              catalogExercise={trackingCatalog?.get(exercise.exercise_id)}
+              onDelete={() => (templateEditing ? removeTemplateExercise : removeExercise)(index)}
               movementControls={block && block.type !== "circuit" && blockIndex !== undefined ? (
                 <>
                   {(["up", "down"] as const).map(direction => {
@@ -83,7 +92,10 @@ export function StrengthBuilder({ activeSave }: StrengthBuilderProps) {
                         accessibilityHint="Moves the whole exercise group"
                         accessibilityState={{ disabled }}
                         disabled={disabled}
-                        onPress={() => moveStrengthBlock(blockIndex, direction)}
+                        onPress={() => {
+                          const movedId = moveStrengthBlock(blockIndex, direction);
+                          if (movedId) onExerciseMoved?.(movedId);
+                        }}
                         style={({ pressed }) => ({
                           minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center",
                           opacity: disabled ? 0.35 : pressed ? 0.7 : 1,

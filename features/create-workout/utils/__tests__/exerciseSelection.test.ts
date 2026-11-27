@@ -171,7 +171,9 @@ describe("buildExerciseSelection", () => {
     );
 
     expect(unchanged.id).toBe(previous.id);
-    expect(unchanged.sets).toEqual(previous.sets);
+    expect(unchanged.sets).toMatchObject([{id: previous.sets[0].id, reps: 8}]);
+    expect(unchanged.sets[0].weight).toBeUndefined();
+    expect(previous.sets[0].weight).toBe(40);
     expect(unchanged.validUnits).toEqual(["reps"]);
   });
 });

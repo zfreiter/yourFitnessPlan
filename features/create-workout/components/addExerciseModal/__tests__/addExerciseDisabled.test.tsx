@@ -7,7 +7,7 @@ import { AddExerciseButton } from "../addExerciseButton";
 import { ExerciseLibraryModal } from "../exerciseLibraryModal";
 import { useWorkoutExercisesFieldArray } from "@/hooks/useCreateWorkoutExercisesFieldArray";
 
-jest.mock("react-native", () => ({ View:"View", Text:"Text", Pressable:"Pressable", ScrollView:"ScrollView", Platform:{OS:"android"}, StyleSheet:{create:(value:unknown)=>value},
+jest.mock("react-native", () => ({ View:"View", Text:"Text", Pressable:"Pressable", ScrollView:"ScrollView", Keyboard:{dismiss:jest.fn(),isVisible:jest.fn(()=>false)}, Platform:{OS:"android"}, StyleSheet:{create:(value:unknown)=>value},
   Modal:({children,...props}:any)=>require("react").createElement("Modal",props,props.visible?children:null) }));
 jest.mock("react-native-safe-area-context",()=>({SafeAreaView:"SafeAreaView"}));
 jest.mock("@expo/vector-icons/MaterialIcons",()=>()=>null);
@@ -33,7 +33,7 @@ afterEach(()=>{act(()=>tree.unmount());jest.clearAllMocks();});
 
 it.each([false,true])("reacts to selecting, clearing and replacing exercises (saved workout: %s)",saved=>{
   mount(saved);open();expect(button().props.disabled).toBe(true);
-  expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"gray",opacity:0.5});
+  expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"gray",opacity:1});
   select([exercise()]);expect(button().props.disabled).toBe(false);
   expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"blue",opacity:1});
   select([{...exercise(),exercise_name:" "}]);expect(button().props.disabled).toBe(true);

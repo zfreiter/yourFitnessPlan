@@ -27,7 +27,7 @@ const addExercise=()=>act(()=>circuit.setValue("exercises",[{id:"draft",workout_
 afterEach(()=>{act(()=>tree.unmount());jest.clearAllMocks();});
 it("reacts to the draft control rather than the parent workout and applies disabled styling",()=>{
   mount();expect(button().props.disabled).toBe(true);
-  expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"gray",opacity:0.5});
+  expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"gray",opacity:1});
   addExercise();expect(button().props.disabled).toBe(false);
   expect(button().props.style({pressed:false}).at(-1)).toMatchObject({backgroundColor:"blue",opacity:1});
   act(()=>circuit.setValue("exercises",[]));expect(button().props.disabled).toBe(true);

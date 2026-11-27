@@ -21,9 +21,10 @@ interface CardioLibraryProps {
   workoutId: string;
   onEntryChange: React.Dispatch<React.SetStateAction<CardioEntry | null>>;
   cardioEntriesCount?: number;
+  templateEditing?: boolean;
 }
 
-const ACTIVITIES: {
+export const ACTIVITIES: {
   label: string;
   value: CardioActivity;
   intervalOnly?: boolean;
@@ -38,7 +39,7 @@ const ACTIVITIES: {
   { label: "Walk", value: "walk" },
 ];
 
-const HEART_RATE_ZONES: {
+export const HEART_RATE_ZONES: {
   label: string;
   value: HeartRateZone;
   description: string;
@@ -55,6 +56,7 @@ export function CardioLibrary({
   workoutId,
   onEntryChange,
   cardioEntriesCount = 0,
+  templateEditing,
 }: CardioLibraryProps) {
   const { theme } = useColorTheme();
   const [selectedActivity, setSelectedActivity] =
@@ -255,15 +257,15 @@ export function CardioLibrary({
               style={{
                 color:
                   selectedActivity === activity.value
-                    ? theme.color.textPrimary
-                    : theme.color.textSecondary,
+                    ? theme.color.textOnAccent
+                    : theme.color.textPrimary,
                 fontWeight: "600",
               }}
             >
               {activity.label}
             </Text>
             {activity.intervalOnly && (
-              <Text style={{ color: theme.color.textSecondary, fontSize: 10 }}>
+              <Text style={{ color: selectedActivity === activity.value ? theme.color.textOnAccent : theme.color.textPrimary, fontSize: 10 }}>
                 Intervals only
               </Text>
             )}
@@ -303,8 +305,8 @@ export function CardioLibrary({
                       style={{
                         color:
                           mode === m
-                            ? theme.color.textPrimary
-                            : theme.color.textSecondary,
+                            ? theme.color.textOnAccent
+                            : theme.color.textPrimary,
                         fontWeight: "700",
                         fontSize: 12,
                       }}
@@ -381,8 +383,8 @@ export function CardioLibrary({
                       style={{
                         color:
                           heartRateZone === zone.value
-                            ? theme.color.textPrimary
-                            : theme.color.textSecondary,
+                            ? theme.color.textOnAccent
+                            : theme.color.textPrimary,
                         fontWeight: "700",
                         fontSize: 12,
                       }}
@@ -393,8 +395,8 @@ export function CardioLibrary({
                       style={{
                         color:
                           heartRateZone === zone.value
-                            ? theme.color.textPrimary
-                            : theme.color.textSecondary,
+                            ? theme.color.textOnAccent
+                            : theme.color.textPrimary,
                         fontSize: 10,
                       }}
                     >
@@ -406,7 +408,7 @@ export function CardioLibrary({
             </>
           )}
 
-          <View style={styles.fieldsRow}>
+          {!templateEditing && <View style={styles.fieldsRow}>
             <NumberField
               label="AVG HR (BPM)"
               value={heartRateAvg}
@@ -416,7 +418,7 @@ export function CardioLibrary({
               }}
               theme={theme}
             />
-          </View>
+          </View>}
 
           {/* INTERVAL FIELDS */}
           {mode === "intervals" && (

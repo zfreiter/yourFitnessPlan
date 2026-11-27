@@ -26,7 +26,7 @@ export function ManualSetField({
   exerciseFields,
 }: ManualSetFieldProps) {
   const { theme } = useColorTheme();
-  const { getValues } = useFormContext<AddExerciseForm>();
+  const { getValues, setValue } = useFormContext<AddExerciseForm>();
 
   const isTwoExercises = exerciseFields.length === 2;
 
@@ -75,8 +75,17 @@ export function ManualSetField({
       }
     };
     const handleRemoveSet = (index: number) => {
-      first.remove(index);
-      if (isTwoExercises) second?.remove(index);
+      const removeSet = (fieldArray: ExerciseSetFieldArray, exerciseIndex: 0 | 1) => {
+        if (index >= fieldArray.fields.length) return;
+        fieldArray.remove(index);
+        getValues(`exercises.${exerciseIndex}.sets`).forEach((set, position) => {
+          if (set.set_order !== position + 1) {
+            setValue(`exercises.${exerciseIndex}.sets.${position}.set_order`, position + 1, {shouldDirty: true});
+          }
+        });
+      };
+      removeSet(first, 0);
+      if (second) removeSet(second, 1);
     };
 
     return (

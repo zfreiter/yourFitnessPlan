@@ -1,9 +1,10 @@
 import { CreateWorkoutForm, ExerciseSet, ValidUnit } from "@/types/interfaces/types";
 import { useColorTheme } from "@/context/colorThemeContext";
-import { Control, Controller } from "react-hook-form";
+import { Control, Controller, useController, useFormContext } from "react-hook-form";
 import { Text, View, StyleSheet, TextInput, Pressable } from "react-native";
 import React from "react";
 import { Ionicons } from "@expo/vector-icons";
+import { nextSetType, SetTypeCycleButton } from "./setTypeCycleButton";
 
 interface SetCardEditorProps {
   set: ExerciseSet;
@@ -13,6 +14,7 @@ interface SetCardEditorProps {
   control: Control<CreateWorkoutForm>;
   validUnits: ValidUnit[];
   onRemove?: () => void;
+  templateEditing?: boolean;
 }
 
 export function SetCardEditor({
@@ -23,8 +25,27 @@ export function SetCardEditor({
   control,
   validUnits,
   onRemove,
+  templateEditing,
 }: SetCardEditorProps) {
   const { theme } = useColorTheme();
+  const { getValues } = useFormContext<CreateWorkoutForm>();
+  const { field: warmup } = useController({ control, name: `exercises.${exerciseOrder}.sets.${setOrder}.is_warmup` });
+  const { field: max } = useController({ control, name: `exercises.${exerciseOrder}.sets.${setOrder}.is_max` });
+  const activeType = warmup.value ? "Warmup" : max.value ? "Max" : "Working";
+  const cycleType = () => {
+    const type = nextSetType(
+      getValues(`exercises.${exerciseOrder}.sets.${setOrder}.is_warmup`),
+      getValues(`exercises.${exerciseOrder}.sets.${setOrder}.is_max`),
+    );
+    // Clear the other flag first, so observers never see two active types.
+    if (type === "Warmup") {
+      max.onChange(0);
+      warmup.onChange(1);
+    } else {
+      warmup.onChange(0);
+      max.onChange(type === "Max" ? 1 : 0);
+    }
+  };
 
   const visibleInputs = (["reps", "weight", "distance", "time"] as ValidUnit[])
     .filter((unit) => validUnits.includes(unit));
@@ -43,22 +64,14 @@ export function SetCardEditor({
           },
         ]}
       >
-        <Text
-          style={[
-            styles.setLabel,
-            {
-              color: theme.color.textSecondary,
-            },
-          ]}
-        >
-          {displayLabel}
-        </Text>
+        <SetTypeCycleButton compact type={activeType} setNumber={setOrder + 1} onPress={cycleType}
+          workingLabel={typeof displayLabel === "number" ? displayLabel : "S"} />
       </View>
 
       {/* Inputs */}
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flex: templateEditing ? 1 : undefined }}>
         {visibleInputs.map((unit) => (
-          <View key={unit} style={styles.inputColumn}>
+          <View key={unit} style={[styles.inputColumn, templateEditing && {flex: 1, width: undefined, marginRight: 4}]}>
             <Controller
               control={control}
               name={
@@ -67,6 +80,7 @@ export function SetCardEditor({
               render={({ field: { onChange, value } }) => {
                 return (
                   <TextInput
+                    accessibilityLabel={templateEditing ? `Set ${setOrder + 1} ${unit}` : undefined}
                     style={[
                       styles.input,
                       {
@@ -89,6 +103,8 @@ export function SetCardEditor({
 
         <Pressable
           onPress={() => onRemove?.()}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove set ${setOrder + 1}`}
           hitSlop={8}
           style={({ pressed }) => ({
             opacity: pressed ? 0.6 : 1,

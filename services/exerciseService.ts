@@ -15,6 +15,8 @@ import { SQLiteDatabase } from "expo-sqlite";
 import { setService } from "./setService";
 import { withLocalTransaction } from "./localTransaction";
 import { assertWorkoutChildDoesNotExist, assertWorkoutChildOwned, assertWorkoutOwned } from "./localOwnership";
+import { ExerciseTrackingError, parseTrackingCombinations } from "@/utils/exerciseTracking";
+import { assertCatalogTracking } from "./exerciseTracking";
 
 interface ExerciseRow {
   id: string;
@@ -99,6 +101,7 @@ export const exerciseService: ExerciseService = {
     userId: string,
   ): Promise<void> => {
     try {
+      await assertCatalogTracking(db, exercises);
       for (const exercise of exercises) {
         await assertWorkoutOwned(db, userId, exercise.workout_id);
         await assertWorkoutChildDoesNotExist(db, "workout_exercises", exercise.id);
@@ -163,6 +166,7 @@ export const exerciseService: ExerciseService = {
         await setService.insertWorkoutSets(sets, db, userId);
       }
     } catch (error) {
+      if (error instanceof ExerciseTrackingError) throw error;
       console.error("Error inserting workout exercises:", error);
       throw new Error("Failed to insert workout exercises");
     }
@@ -174,6 +178,13 @@ export const exerciseService: ExerciseService = {
   ): Promise<void> => {
     try {
       await assertWorkoutChildOwned(db, userId, "workout_exercises", exercise.id, exercise.workout_id);
+      const stored = await db.getFirstAsync<{exercise_id: string | null; valid_units: string}>(
+        "SELECT exercise_id, valid_units FROM workout_exercises WHERE id = ?", [exercise.id],
+      );
+      if (stored?.exercise_id !== (exercise.exercise_id ?? null) ||
+          JSON.stringify(JSON.parse(stored?.valid_units ?? "null")) !== JSON.stringify(exercise.validUnits ?? [])) {
+        await assertCatalogTracking(db, [exercise]);
+      }
       const circuitId = exercise.circuit_id ?? (exercise.group_type === "circuit" ? exercise.group_id : null);
       if (circuitId) await assertWorkoutChildOwned(db, userId, "circuit_rounds", circuitId, exercise.workout_id);
       await db.runAsync(
@@ -210,6 +221,7 @@ export const exerciseService: ExerciseService = {
         ],
       );
     } catch (error) {
+      if (error instanceof ExerciseTrackingError) throw error;
       console.error(`Error updating workout exercise ${exercise.id}:`, error);
 
       throw new Error("Failed to update workout exercise");
@@ -299,19 +311,7 @@ export const exerciseService: ExerciseService = {
   },
   getParsedExercises: (exercises: ExerciseRow[]): Exercise[] => {
     return exercises.map((exercise) => {
-      const validUnits: ValidUnit[] = exercise.validUnits
-        ? exercise.validUnits
-            .split(",")[0]
-            .split(/[+|]/)
-            .map((unit) => unit.trim())
-            .filter(
-              (unit): unit is ValidUnit =>
-                unit === "reps" ||
-                unit === "weight" ||
-                unit === "time" ||
-                unit === "distance",
-            )
-        : [];
+      const unitCombinations = parseTrackingCombinations(JSON.parse(exercise.validUnits ?? "[]"));
 
       return {
         id: exercise.id,
@@ -319,7 +319,8 @@ export const exerciseService: ExerciseService = {
         description: exercise.description ?? "",
         difficulty: exercise.difficulty as Difficulty,
 
-        validUnits,
+        validUnits: unitCombinations[0] ?? [],
+        unitCombinations,
 
         types: exercise.types
           ? (exercise.types.split(",") as WorkoutType[])
@@ -340,7 +341,7 @@ export const exerciseService: ExerciseService = {
       const exercises: ExerciseRow[] = await db.getAllAsync(`
         SELECT e.id, e.name, e.description, e.difficulty, e.no_weight,
         GROUP_CONCAT(DISTINCT et.type) as types,
-        GROUP_CONCAT(DISTINCT euc.unit_combination) as validUnits,
+        json_group_array(DISTINCT euc.unit_combination) as validUnits,
         GROUP_CONCAT(DISTINCT em.muscle) as muscles,
         GROUP_CONCAT(DISTINCT eq.equipment) as equipment
         FROM exercises e 
@@ -376,7 +377,7 @@ export const exerciseService: ExerciseService = {
         `
         SELECT e.id, e.name, e.description, e.difficulty, e.no_weight,
         GROUP_CONCAT(DISTINCT et.type) as types,
-        GROUP_CONCAT(DISTINCT euc.unit_combination) as validUnits,
+        json_group_array(DISTINCT euc.unit_combination) as validUnits,
         GROUP_CONCAT(DISTINCT em.muscle) as muscles,
         GROUP_CONCAT(DISTINCT eq.equipment) as equipment
         FROM exercises e 
@@ -410,7 +411,7 @@ export const exerciseService: ExerciseService = {
         `
         SELECT e.id, e.name, e.description, e.difficulty, e.no_weight,
         GROUP_CONCAT(DISTINCT et.type) as types,
-        GROUP_CONCAT(DISTINCT euc.unit_combination) as validUnits,
+        json_group_array(DISTINCT euc.unit_combination) as validUnits,
         GROUP_CONCAT(DISTINCT em.muscle) as muscles,
         GROUP_CONCAT(DISTINCT eq.equipment) as equipment
         FROM exercises e 
@@ -446,7 +447,7 @@ export const exerciseService: ExerciseService = {
         `
         SELECT e.id, e.name, e.description, e.difficulty, e.no_weight,
         GROUP_CONCAT(DISTINCT et.type) as types,
-        GROUP_CONCAT(DISTINCT euc.unit_combination) as validUnits,
+        json_group_array(DISTINCT euc.unit_combination) as validUnits,
         GROUP_CONCAT(DISTINCT em.muscle) as muscles,
         GROUP_CONCAT(DISTINCT eq.equipment) as equipment
         FROM exercises e 
@@ -482,7 +483,7 @@ export const exerciseService: ExerciseService = {
         `
         SELECT e.id, e.name, e.description, e.difficulty, e.no_weight,
         GROUP_CONCAT(DISTINCT et.type) as types,
-        GROUP_CONCAT(DISTINCT euc.unit_combination) as validUnits,
+        json_group_array(DISTINCT euc.unit_combination) as validUnits,
         GROUP_CONCAT(DISTINCT em.muscle) as muscles,
         GROUP_CONCAT(DISTINCT eq.equipment) as equipment
         FROM exercises e 

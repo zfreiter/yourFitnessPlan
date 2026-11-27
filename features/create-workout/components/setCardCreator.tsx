@@ -1,8 +1,9 @@
 import { View, Text, Pressable, StyleSheet, TextInput } from "react-native";
 import { useColorTheme } from "@/context/colorThemeContext";
-import { useFormContext } from "react-hook-form";
+import { useController, useFormContext } from "react-hook-form";
 import { AddExerciseForm, ValidUnit } from "@/types/interfaces/types";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { nextSetType, SetTypeCycleButton } from "./setTypeCycleButton";
 
 interface SetCardCreatorProps {
   exerciseIndex: number;
@@ -10,12 +11,6 @@ interface SetCardCreatorProps {
   validUnits: ValidUnit[];
   onRemove?: () => void;
 }
-
-const SET_TYPES = [
-  { label: "W", value: "warmup", title: "Warm Up" },
-  { label: "S", value: "working", title: "Working" },
-  { label: "M", value: "max", title: "Max" },
-];
 
 const UNIT_LABELS: Record<ValidUnit, string> = {
   reps: "REPS",
@@ -39,31 +34,24 @@ export const SetCardCreator = ({
   onRemove,
 }: SetCardCreatorProps) => {
   const { theme } = useColorTheme();
-  const { watch, setValue } = useFormContext<AddExerciseForm>();
+  const { control, watch, setValue, getValues } = useFormContext<AddExerciseForm>();
 
-  const isWarmup = watch(
-    `exercises.${exerciseIndex}.sets.${setIndex}.is_warmup`,
-  );
-  const isMax = watch(`exercises.${exerciseIndex}.sets.${setIndex}.is_max`);
+  const { field: warmup } = useController({ control, name: `exercises.${exerciseIndex}.sets.${setIndex}.is_warmup` });
+  const { field: max } = useController({ control, name: `exercises.${exerciseIndex}.sets.${setIndex}.is_max` });
 
-  const activeType = isWarmup ? "warmup" : isMax ? "max" : "working";
+  const activeType = warmup.value ? "Warmup" : max.value ? "Max" : "Working";
 
-  const handleTypePress = (type: string) => {
-    if (type === "warmup") {
-      setValue(
-        `exercises.${exerciseIndex}.sets.${setIndex}.is_warmup`,
-        activeType === "warmup" ? 0 : 1,
-      );
-      setValue(`exercises.${exerciseIndex}.sets.${setIndex}.is_max`, 0);
-    } else if (type === "max") {
-      setValue(
-        `exercises.${exerciseIndex}.sets.${setIndex}.is_max`,
-        activeType === "max" ? 0 : 1,
-      );
-      setValue(`exercises.${exerciseIndex}.sets.${setIndex}.is_warmup`, 0);
+  const handleTypePress = () => {
+    const type = nextSetType(
+      getValues(`exercises.${exerciseIndex}.sets.${setIndex}.is_warmup`),
+      getValues(`exercises.${exerciseIndex}.sets.${setIndex}.is_max`),
+    );
+    if (type === "Warmup") {
+      max.onChange(0);
+      warmup.onChange(1);
     } else {
-      setValue(`exercises.${exerciseIndex}.sets.${setIndex}.is_warmup`, 0);
-      setValue(`exercises.${exerciseIndex}.sets.${setIndex}.is_max`, 0);
+      warmup.onChange(0);
+      max.onChange(type === "Max" ? 1 : 0);
     }
   };
 
@@ -89,46 +77,7 @@ export const SetCardCreator = ({
 
       {/* Set Type Selector */}
       <View style={styles.typeRow}>
-        {SET_TYPES.map((type) => (
-          <Pressable
-            key={type.value}
-            onPress={() => handleTypePress(type.value)}
-            style={[
-              styles.typeButton,
-              {
-                backgroundColor:
-                  activeType === type.value
-                    ? theme.color.accent
-                    : theme.color.input,
-                borderColor: theme.color.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color:
-                  activeType === type.value
-                    ? theme.color.textPrimary
-                    : theme.color.textSecondary,
-                fontSize: 11,
-                fontWeight: "700",
-              }}
-            >
-              {type.label}
-            </Text>
-            <Text
-              style={{
-                color:
-                  activeType === type.value
-                    ? theme.color.textPrimary
-                    : theme.color.textSecondary,
-                fontSize: 10,
-              }}
-            >
-              {type.title}
-            </Text>
-          </Pressable>
-        ))}
+        <SetTypeCycleButton type={activeType} setNumber={setIndex + 1} onPress={handleTypePress} />
       </View>
 
       {/* Dynamic Unit Inputs */}
@@ -197,15 +146,6 @@ const styles = StyleSheet.create({
   typeRow: {
     flexDirection: "row",
     gap: 6,
-  },
-  typeButton: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 2,
   },
   valuesRow: {
     flexDirection: "row",

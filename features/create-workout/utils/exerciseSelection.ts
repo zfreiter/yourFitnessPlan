@@ -2,7 +2,9 @@ import {
   Exercise,
   ExerciseGroupType,
   WorkoutExercise,
+  ValidUnit,
 } from "@/types/interfaces/types";
+import {ExerciseTrackingError, retainTrackedValues, selectedTrackingUnits} from "@/utils/exerciseTracking";
 
 type ExerciseSelectionOptions = {
   selected: Exercise[];
@@ -11,6 +13,7 @@ type ExerciseSelectionOptions = {
   exerciseOrderStart: number;
   groupType: ExerciseGroupType | null;
   createId: () => string;
+  trackingSelections?: ReadonlyMap<string, ValidUnit[]>;
 };
 
 /**
@@ -25,6 +28,7 @@ export function buildExerciseSelection({
   exerciseOrderStart,
   groupType,
   createId,
+  trackingSelections,
 }: ExerciseSelectionOptions): WorkoutExercise[] {
   const isUnchangedGroupPair =
     groupType !== null &&
@@ -57,6 +61,8 @@ export function buildExerciseSelection({
         : undefined
       : previous.find((candidate) => candidate.exercise_id === exercise.id);
     const exerciseId = unchanged?.id ?? createId();
+    const units = selectedTrackingUnits(exercise, trackingSelections?.get(exercise.id) ?? unchanged?.validUnits);
+    if (!units) throw new ExerciseTrackingError(`Choose an available tracking combination for ${exercise.name}.`);
 
     return {
       id: exerciseId,
@@ -64,15 +70,14 @@ export function buildExerciseSelection({
       exercise_id: exercise.id,
       exercise_name: exercise.name,
       description: exercise.description,
-      validUnits: [...(exercise.validUnits ?? [])],
+      validUnits: [...units],
       musclesTargeted: [...(exercise.musclesTargeted ?? [])],
       equipment: [...(exercise.equipment ?? [])],
       exercise_order: exerciseOrderStart + index,
       group_id: groupId,
       group_type: groupType,
       round_number: null,
-      // The set builder initializes fresh set rows for newly selected exercises.
-      sets: unchanged?.sets ?? [],
+      sets: unchanged?.sets.map(set => retainTrackedValues(set, units)) ?? [],
     };
   });
 }

@@ -142,6 +142,11 @@ export const tokens = {
     danger: "#CC1F1F",
     warning: "#D97706",
     disabled: "#A0AAB8",
+    // Foregrounds for filled controls, independent of screen text colors.
+    textOnAccent: "#000000",
+    textOnDanger: "#FFFFFF",
+    textOnDisabled: "#080C10",
+    textDanger: "#CC1F1F",
   } as const,
   dark: {
     background: "#16191D",
@@ -165,6 +170,10 @@ export const tokens = {
     danger: "#E53E3E",
     warning: "#D97706",
     disabled: "#4A5568",
+    textOnAccent: "#000000",
+    textOnDanger: "#000000",
+    textOnDisabled: "#E8ECF0",
+    textDanger: "#F87171",
   } as const,
 
   spacing: {

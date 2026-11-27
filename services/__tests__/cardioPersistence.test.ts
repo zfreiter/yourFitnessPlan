@@ -72,7 +72,7 @@ it.each(["cardio", "strength", "circuit"] as const)("saves, reopens, edits and s
   edited.cardio_entries[1].heart_rate_avg = 160;
   edited.cardio_entries[4].intervals[0].work_duration = 60;
   const changes = buildWorkoutChanges(workout, edited);
-  expect((await workoutService.updateWorkout("user", "workout", changes)).success).toBe(true);
+  expect((await workoutService.updateWorkout("user", "workout", changes, (await workoutService.getWorkoutById("user", "workout"))!)).success).toBe(true);
   expect((await cardioService.getWorkoutCardioEntries("user", "workout", db))[1]).toMatchObject({ id: "run", calories: 350, heart_rate_avg: 160 });
   const remote: Record<string, any[]> = {};
   const client: any = { from: (table: string) => ({

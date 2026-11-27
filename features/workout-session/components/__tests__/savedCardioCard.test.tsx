@@ -8,6 +8,7 @@ import { CardioBuilder } from "@/features/create-workout/components/cardioBuilde
 jest.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", TextInput: "TextInput", View: "View", ScrollView: "ScrollView", Modal: "Modal", StyleSheet: { create: (styles: any) => styles } }));
 jest.mock("@/context/colorThemeContext", () => ({ useColorTheme: () => ({ theme: { color: {}, spacing: { lg: 12 } } }) }));
 jest.mock("@expo/vector-icons/Ionicons", () => () => null);
+jest.mock("expo-crypto", () => ({randomUUID: () => require("crypto").randomUUID()}));
 jest.mock("@/features/create-workout/components/addCardioModal", () => () => null);
 
 // Native hosts are strings in this test adapter; renderer typings use DOM host names.

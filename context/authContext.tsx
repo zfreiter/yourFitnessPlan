@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import Toast from "react-native-toast-message";
 import { supabase } from "@/lib/supabaseClient";
@@ -15,6 +15,7 @@ export interface AuthContextType {
   isAuthInitialized: boolean;
   error: string | null;
   sessionKey: number;
+  isCurrentSession: (userId: string, sessionKey: number) => boolean;
 }
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function useAuth(): AuthContextType {
@@ -45,9 +46,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [error, setError] = useState<string | null>(null);
   const [scope, setScope] = useState(0);
   const owner = useRef<string | null>(null);
+  const activeScope = useRef(0);
   const revision = useRef(0);
   const loginAttempt = useRef(0);
   const mounted = useRef(true);
+  const isCurrentSession = useCallback((userId: string, sessionKey: number) =>
+    mounted.current && owner.current === userId && activeScope.current === sessionKey, []);
 
   // This must stay synchronous: Supabase invokes subscribers while holding its
   // auth lock. Profile hydration belongs to the user-scoped providers below.
@@ -59,7 +63,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (nextOwner === null) loginAttempt.current++;
       owner.current = nextOwner;
       revision.current++;
-      setScope(value => value + 1);
+      setScope(++activeScope.current);
       traceAuth("user-changed", { userId: nextOwner });
     }
     const authUser = session?.user;
@@ -139,7 +143,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  return <AuthContext.Provider value={{ signIn, signOut, user, isLoading, isAuthInitialized, isSynced: false, error, sessionKey: scope }}>
+  return <AuthContext.Provider value={{ signIn, signOut, user, isLoading, isAuthInitialized, isSynced: false, error, sessionKey: scope,
+    isCurrentSession }}>
     {/* AuthSessionScope resets user data below the persistent app theme. */}
     {children}
   </AuthContext.Provider>;

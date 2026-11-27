@@ -37,7 +37,7 @@ export function AddCardioButton({
         },
       ]}
     >
-      <Text style={{ color: theme.color.textPrimary }}>+ cardio</Text>
+      <Text style={{ color: disabled ? theme.color.textOnDisabled : theme.color.textOnAccent }}>+ cardio</Text>
     </Pressable>
   );
 }

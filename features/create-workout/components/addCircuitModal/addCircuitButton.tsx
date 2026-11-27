@@ -21,6 +21,7 @@ interface AddCircuitButtonProps {
   workoutId: string;
   appendExercise: UseFieldArrayAppend<CreateWorkoutForm, "exercises">;
   circuitId?: string;
+  addingToCircuit?: boolean;
 }
 
 export function AddCircuitButton({
@@ -32,6 +33,7 @@ export function AddCircuitButton({
   workoutId,
   appendExercise,
   circuitId: existingCircuitId,
+  addingToCircuit,
 }: AddCircuitButtonProps) {
   const { theme } = useColorTheme();
   const exercises = useWatch({ control, name: "exercises" });
@@ -65,7 +67,7 @@ export function AddCircuitButton({
       notes: getValues("notes"),
     };
     const rounds = getWorkoutValues("circuit_rounds") ?? [];
-    setValue("circuit_rounds", existingCircuitId
+    if (!addingToCircuit) setValue("circuit_rounds", existingCircuitId
       ? rounds.map(value => value.id === circuitId ? round : value)
       : [...rounds, round], { shouldDirty: true });
 
@@ -107,12 +109,12 @@ export function AddCircuitButton({
           marginBottom: theme.spacing.headerBottomMargin,
           height: theme.spacing.buttonHeight,
           backgroundColor: disabled ? theme.color.disabled : theme.color.accent,
-          opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
+          opacity: pressed ? 0.8 : 1,
           borderColor: theme.color.border,
         },
       ]}
     >
-      <Text style={{ color: theme.color.textPrimary }}>Add circuit</Text>
+      <Text style={{ color: disabled ? theme.color.textOnDisabled : theme.color.textOnAccent }}>{addingToCircuit ? "Add to circuit" : "Add circuit"}</Text>
     </Pressable>
   );
 }

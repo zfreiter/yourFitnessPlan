@@ -11,6 +11,8 @@ import { useColorTheme } from "@/context/colorThemeContext";
 
 type AppButtonProps = {
   title: string;
+  leadingIcon?: React.ReactNode;
+  accessibilityLabel?: string;
   onPress: (event: GestureResponderEvent) => void;
   style?: ViewStyle | ViewStyle[];
   textStyle?: TextStyle | TextStyle[];
@@ -19,6 +21,8 @@ type AppButtonProps = {
 
 export function AppButton({
   title,
+  leadingIcon,
+  accessibilityLabel,
   onPress,
   style,
   textStyle,
@@ -27,6 +31,8 @@ export function AppButton({
   const { theme } = useColorTheme();
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
@@ -37,13 +43,15 @@ export function AppButton({
           backgroundColor: disabled ? theme.color.disabled : theme.color.accent,
           borderColor: theme.color.border,
         },
+        leadingIcon != null && styles.withIcon,
         style,
       ]}
     >
+      {leadingIcon}
       <Text
         style={[
           styles.buttonText,
-          { color: theme.color.textPrimary },
+          { color: disabled ? theme.color.textOnDisabled : theme.color.textOnAccent },
           textStyle,
         ]}
       >
@@ -67,6 +75,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
     transform: [{ scale: 0.97 }],
   },
+  withIcon: { flexDirection: "row", gap: 8 },
   buttonText: {
     fontSize: 16,
     fontWeight: "600",

@@ -351,7 +351,7 @@ export async function runDevTransactionVerification(): Promise<TestResult[]> {
                   is_max: 0,
                 },
               ],
-            }),
+            }), (await workoutService.getWorkoutById(fixture.userId, fixture.workoutId))!,
           );
           ensure(
             result.success,
@@ -413,7 +413,7 @@ export async function runDevTransactionVerification(): Promise<TestResult[]> {
             const result = await workoutService.updateWorkout(
               fixture.userId,
               fixture.workoutId,
-              changes({ workout: { name: "Must roll back" } }),
+              changes({ workout: { name: "Must roll back" } }), (await workoutService.getWorkoutById(fixture.userId, fixture.workoutId))!,
             );
             ensure(
               !result.success,
@@ -474,7 +474,7 @@ export async function runDevTransactionVerification(): Promise<TestResult[]> {
                     is_max: 0,
                   },
                 ],
-              }),
+              }), (await workoutService.getWorkoutById(fixture.userId, fixture.workoutId))!,
             );
             ensure(
               !result.success,

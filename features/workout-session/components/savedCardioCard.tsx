@@ -43,7 +43,7 @@ export function SavedCardioCard({ entry, entryOrder, onRemove }: {
   const action = (label: string, onPress: () => void, expandedState?: boolean) => (
     <Pressable accessibilityRole="button" accessibilityState={expandedState === undefined ? undefined : { expanded: expandedState }}
       onPress={onPress} hitSlop={8}>
-      <Text style={[styles.action, { color: theme.color.accent }]}>{label}</Text>
+      <Text style={[styles.action, { color: theme.color.textPrimary }]}>{label}</Text>
     </Pressable>
   );
 

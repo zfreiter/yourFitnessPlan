@@ -867,18 +867,19 @@ export async function runDevWorkoutSyncVerification(): Promise<WorkoutSyncVerifi
       } as Workout, f.userId);
       ensure(!deniedCreate.success, "Workout creation accepted a payload for another user.");
 
+      const expectedBaseline = (await workoutService.getWorkoutById(f.userId, f.workoutId))!;
       const deniedWorkoutUpdate = await workoutService.updateWorkout(
-        f.userId, otherWorkoutId, emptyChanges({ workout: { name: "Unauthorized" } }),
+        f.userId, otherWorkoutId, emptyChanges({ workout: { name: "Unauthorized" } }), expectedBaseline,
       );
       ensure(!deniedWorkoutUpdate.success, "Cross-account workout update was accepted.");
       const deniedWorkoutDelete = await workoutService.deleteWorkout(f.userId, otherWorkoutId);
       ensure(!deniedWorkoutDelete.success, "Cross-account workout deletion was accepted.");
-      const deniedType = await workoutService.updateWorkoutType(f.userId, otherWorkoutId, "cardio");
-      const deniedField = await workoutService.updateWorkoutField(f.userId, otherWorkoutId, "name", "Unauthorized");
-      const deniedOwnerField = await workoutService.updateWorkoutField(f.userId, f.workoutId, "user_id", otherUserId);
-      const deniedBase = await workoutService.updateBaseWorkoutFields(f.userId, { name: "Unauthorized" }, otherWorkoutId);
-      const deniedCompleted = await workoutService.updateCompleted(f.userId, otherWorkoutId, true, new Date().toISOString());
-      const deniedDetails = await workoutService.updateWorkoutDetails(f.userId, otherWorkoutId, { name: "Unauthorized", description: "x" });
+      const deniedType = await workoutService.updateWorkoutType(f.userId, otherWorkoutId, "cardio", expectedBaseline);
+      const deniedField = await workoutService.updateWorkoutField(f.userId, otherWorkoutId, "name", "Unauthorized", expectedBaseline);
+      const deniedOwnerField = await workoutService.updateWorkoutField(f.userId, f.workoutId, "user_id", otherUserId, expectedBaseline);
+      const deniedBase = await workoutService.updateBaseWorkoutFields(f.userId, { name: "Unauthorized" }, otherWorkoutId, expectedBaseline);
+      const deniedCompleted = await workoutService.updateCompleted(f.userId, otherWorkoutId, true, new Date().toISOString(), expectedBaseline);
+      const deniedDetails = await workoutService.updateWorkoutDetails(f.userId, otherWorkoutId, { name: "Unauthorized", description: "x" }, expectedBaseline);
       ensure(!deniedType.success && !deniedField.success && !deniedOwnerField.success && !deniedBase.success && !deniedCompleted.success && !deniedDetails.success,
         "A cross-account workout field mutation was accepted.");
 
@@ -900,12 +901,12 @@ export async function runDevWorkoutSyncVerification(): Promise<WorkoutSyncVerifi
       ensure(rejectedAddSet && !deniedSetInsert.success && !deniedSetUpdate.success && !deniedSetUpdates.success && !deniedSetDelete.success && !deniedSetReorder.success,
         "A cross-account set mutation was accepted.");
 
-      const deniedCardio = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioEntriesToUpdate: [otherCardio] }));
-      const deniedInterval = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioIntervalsToUpdate: [otherInterval] }));
-      const deniedRound = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ circuitRoundsToUpdate: [otherRound] }));
-      const deniedCardioDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioEntryIdsToDelete: [otherCardioId] }));
-      const deniedIntervalDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioIntervalIdsToDelete: [otherIntervalId] }));
-      const deniedRoundDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ circuitRoundIdsToDelete: [otherRoundId] }));
+      const deniedCardio = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioEntriesToUpdate: [otherCardio] }), expectedBaseline);
+      const deniedInterval = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioIntervalsToUpdate: [otherInterval] }), expectedBaseline);
+      const deniedRound = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ circuitRoundsToUpdate: [otherRound] }), expectedBaseline);
+      const deniedCardioDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioEntryIdsToDelete: [otherCardioId] }), expectedBaseline);
+      const deniedIntervalDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ cardioIntervalIdsToDelete: [otherIntervalId] }), expectedBaseline);
+      const deniedRoundDelete = await workoutService.updateWorkout(f.userId, f.workoutId, emptyChanges({ circuitRoundIdsToDelete: [otherRoundId] }), expectedBaseline);
       const rejectedCardioDirect = await withLocalTransaction((tx) => cardioService.updateWorkoutCardioEntry(otherCardio, tx, f.userId)).then(() => false, () => true);
       const rejectedIntervalDirect = await withLocalTransaction((tx) => cardioService.updateWorkoutCardioInterval(otherInterval, tx, f.userId)).then(() => false, () => true);
       const rejectedRoundDirect = await withLocalTransaction((tx) => circuitService.updateWorkoutCircuitRound(otherRound, tx, f.userId)).then(() => false, () => true);
@@ -920,13 +921,13 @@ export async function runDevWorkoutSyncVerification(): Promise<WorkoutSyncVerifi
         emptyChanges({
           workout: { name: "Should roll back" },
           exercisesToUpdate: [{ ...otherExercise, workout_id: otherWorkoutId }],
-        }),
+        }), expectedBaseline,
       );
       ensure(!deniedMixed.success, "Mixed owned and foreign child mutation was accepted.");
       await assertDeniedStateUnchanged("Denied cross-account mutation");
 
       const authorizedWorkout = await workoutService.updateWorkout(
-        f.userId, f.workoutId, emptyChanges({ workout: { name: "Authorized owner update" } }),
+        f.userId, f.workoutId, emptyChanges({ workout: { name: "Authorized owner update" } }), expectedBaseline,
       );
       ensure(authorizedWorkout.success, `Authorized workout update failed: ${authorizedWorkout.error ?? "unknown"}`);
       const authorizedSet = await setService.insertSet(f.userId, {

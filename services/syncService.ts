@@ -8,6 +8,11 @@ import { getDB } from "./database";
 import { getMeta, META_KEYS } from "@/utils/appMeta";
 import { SQLiteDatabase } from "expo-sqlite";
 import { withLocalTransaction } from "./localTransaction";
+import type { WorkoutTemplateUploadResult } from "@/types/interfaces/workoutTemplateUpload";
+import { isWorkoutTemplateDownloadEnabled, isWorkoutTemplateUploadEnabled } from "./workoutTemplateUploadFlag";
+import { uploadPendingWorkoutTemplates } from "./workoutTemplateUploadService";
+import { uploadThenDownloadTemplates, type CoordinatedTemplateDownload } from "./workoutTemplateSyncService";
+export type { CoordinatedTemplateDownload } from "./workoutTemplateSyncService";
 
 interface SyncQueueItem {
   id: number;
@@ -37,13 +42,27 @@ const syncGenerations = new Map<string, number>();
 class SyncCancelled extends Error {
   constructor() { super("Synchronization cancelled because the session changed"); }
 }
+class WorkoutChangesPending extends Error {}
+
+export type CoordinatedTemplateUpload =
+  | {status: "completed"; result: WorkoutTemplateUploadResult}
+  | {status: "skipped"; reason: "offline" | "unsafe_workout_failure" | "session_changed"}
+  | {status: "failed"};
+
+type TemplateOutcome = {templateUpload?: CoordinatedTemplateUpload; templateDownload?: CoordinatedTemplateDownload};
+type TemplateBatch = {pending: number; outcome?: TemplateOutcome};
+type StartupWorkoutResult = {success: true} | {success: false; error: unknown};
+type RefreshWorkoutResult = {success: boolean; error?: string};
+const templateBatches = new Map<string, TemplateBatch>();
 type CheckSession = () => void;
 const keepSession: CheckSession = () => {};
 const operationTails = new Map<string, Promise<void>>();
 const queuedOperations = new Map<string, Promise<unknown>>();
 const operationCounts = new Map<string, number>();
 const activityListeners = new Set<(userId: string, active: boolean) => void>();
-function coordinate<T>(userId: string, kind: string, operation: (checkSession: CheckSession) => Promise<T>): Promise<T> {
+function coordinate<T>(userId: string, kind: string,
+  operation: (checkSession: CheckSession, templates?: TemplateBatch) => Promise<T>, includeTemplates = false,
+): Promise<T> {
   const generation = syncGenerations.get(userId) ?? 0;
   const checkSession = () => {
     if ((authenticatedOwner !== undefined && authenticatedOwner !== userId) || (syncGenerations.get(userId) ?? 0) !== generation) throw new SyncCancelled();
@@ -53,18 +72,27 @@ function coordinate<T>(userId: string, kind: string, operation: (checkSession: C
   // Requests received before this operation starts share its fresh snapshot.
   // Requests during execution schedule at most one subsequent run per kind.
   if (queued) return queued as Promise<T>;
+  const batchKey = `${userId}:${generation}`;
+  const templates = includeTemplates ? templateBatches.get(batchKey) ?? {pending: 0} : undefined;
+  if (templates) {
+    templates.pending++;
+    templateBatches.set(batchKey, templates);
+  }
   operationCounts.set(userId, (operationCounts.get(userId) ?? 0) + 1);
   activityListeners.forEach(listener => listener(userId, true));
   const previous = operationTails.get(userId) ?? Promise.resolve();
-  const result = previous.then(() => {
+  const operationResult = previous.then(() => {
     queuedOperations.delete(key);
     checkSession();
     traceWorkoutSync("sync-started", { tableName: "workouts", recordId: kind, userId });
-    return operation(checkSession).then(result => {
+    return operation(checkSession, templates).then(result => {
       traceWorkoutSync("sync-completed", { tableName: "workouts", recordId: kind, userId });
       return result;
     });
   });
+  const result = templates ? operationResult.finally(() => {
+    if (--templates.pending === 0) templateBatches.delete(batchKey);
+  }) : operationResult;
   queuedOperations.set(key, result);
   const tail = result.then(() => {}, () => {}).then(() => {
     const count = (operationCounts.get(userId) ?? 1) - 1;
@@ -921,7 +949,8 @@ const syncStages = {
     supabase: SupabaseClient,
     userId: string,
     checkSession: CheckSession = keepSession,
-  ): Promise<{ success: boolean; error?: string }> => {
+    reportFailure?: (error: unknown) => void,
+  ): Promise<RefreshWorkoutResult> => {
     const db = await getDB();
     try {
       checkSession();
@@ -934,7 +963,7 @@ const syncStages = {
       }
 
       if ((await getPendingWorkoutQueueCount(db, userId)) > 0) {
-        throw new Error("Refresh cancelled because workout changes are still pending sync");
+        throw new WorkoutChangesPending("Refresh cancelled because workout changes are still pending sync");
       }
 
       // Fetch and validate before the transaction so network failures leave
@@ -945,7 +974,7 @@ const syncStages = {
       await withLocalTransaction(async (transaction) => {
         checkSession();
         if ((await getPendingWorkoutQueueCount(transaction, userId)) > 0) {
-          throw new Error("Refresh cancelled because workout changes became pending during fetch");
+          throw new WorkoutChangesPending("Refresh cancelled because workout changes became pending during fetch");
         }
         await deletePulledWorkoutsForUser(transaction, userId);
         await insertPulledWorkouts(transaction, remoteWorkouts);
@@ -956,6 +985,7 @@ const syncStages = {
       return { success: true };
     } catch (error) {
       if (error instanceof SyncCancelled) throw error;
+      reportFailure?.(error);
       traceWorkoutSync("upload-failed", { tableName: "workouts", recordId: "refresh", errorCode: syncErrorCode(error) });
       return {
         success: false,
@@ -1267,7 +1297,7 @@ const syncStages = {
     await withLocalTransaction(async (transaction) => {
       checkSession();
       if ((await getPendingWorkoutQueueCount(transaction, userId)) > 0) {
-        throw new Error("Pull cancelled because workout changes became pending during fetch");
+        throw new WorkoutChangesPending("Pull cancelled because workout changes became pending during fetch");
       }
       await insertPulledWorkouts(transaction, workouts);
       checkSession();
@@ -1323,7 +1353,7 @@ const syncStages = {
         );
         if (pendingWorkoutRows > 0) {
           console.warn("Initial workout pull deferred until local workout changes sync");
-          throw new Error("Workout changes are still pending sync");
+          throw new WorkoutChangesPending("Workout changes are still pending sync");
         }
         console.log("First sync - pulling from Supabase in syncService...");
         await syncService.pullFromSupabase(supabase, userId, checkSession);
@@ -1334,7 +1364,7 @@ const syncStages = {
       await syncService.cleanupOldWorkouts(userId);
 
       if ((await getPendingWorkoutQueueCount(await getDB(), userId)) > 0) {
-        throw new Error("Workout changes are still pending sync");
+        throw new WorkoutChangesPending("Workout changes are still pending sync");
       }
       console.log("Sync complete");
     } catch (error) {
@@ -1362,6 +1392,38 @@ async function drainUploads(userId: string, supabase: SupabaseClient, checkSessi
   }
 }
 
+async function syncTemplatesForOperation(
+  supabase: SupabaseClient, userId: string, checkSession: CheckSession, isCurrent: () => boolean,
+  workoutSafe: boolean, batch?: TemplateBatch,
+): Promise<TemplateOutcome> {
+  if (!batch) return {templateUpload: undefined};
+  const current = () => { checkSession(); return isCurrent(); };
+  const sessionChanged = {templateUpload: {status: "skipped", reason: "session_changed"}} as const;
+  if (!current()) return sessionChanged;
+  if (!workoutSafe) return {templateUpload: {status: "skipped", reason: "unsafe_workout_failure"}};
+  // Overlapping startup and refresh still run their own workout stages and share one template pass.
+  if (batch.outcome) return batch.outcome;
+  try {
+    const online = await syncService.isOnline();
+    if (!current()) return sessionChanged;
+    if (!online) return {templateUpload: {status: "skipped", reason: "offline"}};
+    if (isWorkoutTemplateDownloadEnabled()) {
+      const {upload, download} = await uploadThenDownloadTemplates(supabase, userId, current);
+      if (!current()) return sessionChanged;
+      return batch.outcome = {
+        templateUpload: upload ? {status: "completed", result: upload} : download.status === "skipped" && download.reason === "authentication" ? {status: "failed"} : sessionChanged.templateUpload,
+        templateDownload: download,
+      };
+    }
+    const result = await uploadPendingWorkoutTemplates(supabase, userId, current);
+    if (!current()) return sessionChanged;
+    return batch.outcome = {templateUpload: {status: "completed", result}};
+  } catch {
+    if (!current()) return sessionChanged;
+    return batch.outcome = {templateUpload: {status: "failed"}};
+  }
+}
+
 export const syncService = {
   ...syncStages,
   setAuthenticatedUser: (userId: string | null) => {
@@ -1384,4 +1446,34 @@ export const syncService = {
     coordinate(userId, "push", check => drainUploads(userId, supabase, check)),
   refreshWorkouts: (supabase: SupabaseClient, userId: string) =>
     coordinate(userId, "refresh", check => syncStages.refreshWorkouts(supabase, userId, check)),
+  syncOnStartup: (supabase: SupabaseClient, userId: string, isCurrent: () => boolean,
+    onWorkout?: (result: StartupWorkoutResult) => void) =>
+    coordinate(userId, "startup-with-templates", async (check, batch) => {
+      let workout: StartupWorkoutResult;
+      try {
+        await syncStages.sync(supabase, userId, check);
+        workout = {success: true};
+      } catch (error) {
+        if (error instanceof SyncCancelled) throw error;
+        workout = {success: false, error};
+      }
+      check();
+      if (isCurrent()) onWorkout?.(workout);
+      const templates = await syncTemplatesForOperation(supabase, userId, check, isCurrent,
+        workout.success || workout.error instanceof WorkoutChangesPending, batch);
+      return {workout, ...templates};
+    }, isWorkoutTemplateUploadEnabled()),
+  refreshFromSettings: (supabase: SupabaseClient, userId: string, isCurrent: () => boolean,
+    onWorkout?: (result: RefreshWorkoutResult) => void) =>
+    coordinate(userId, "settings-refresh-with-templates", async (check, batch) => {
+      let safeFailure = false;
+      const workout = await syncStages.refreshWorkouts(supabase, userId, check, error => {
+        safeFailure = error instanceof WorkoutChangesPending;
+      });
+      check();
+      if (isCurrent()) onWorkout?.(workout);
+      const templates = await syncTemplatesForOperation(supabase, userId, check, isCurrent,
+        workout.success || safeFailure, batch);
+      return {workout, ...templates};
+    }, isWorkoutTemplateUploadEnabled()),
 };

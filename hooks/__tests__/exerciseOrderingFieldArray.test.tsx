@@ -26,9 +26,9 @@ it("moves whole strength blocks with RHF move while retaining every field-array 
   act(() => { tree = TestRenderer.create(<Harness /> as Parameters<typeof TestRenderer.create>[0]); });
   try {
     const keys = array.fields.map(field => field.id);
-    act(() => array.moveStrengthBlock(0, "down"));
+    act(() => { array.moveStrengthBlock(0, "down"); });
     expect(array.fields.map(field => field.id)).toEqual([keys[2], keys[3], keys[0], keys[1], keys[4]]);
-    act(() => array.moveStrengthBlock(2, "up"));
+    act(() => { array.moveStrengthBlock(2, "up"); });
     expect(array.fields.map(field => field.id)).toEqual([keys[2], keys[3], keys[4], keys[0], keys[1]]);
     expect((form.getValues("exercises") ?? []).map(value => [value.id, value.exercise_order]))
       .toEqual([["c", 0], ["d", 1], ["e", 2], ["a", 3], ["b", 4]]);
@@ -54,11 +54,11 @@ it("retains RHF keys when circuits of different sizes exchange positions", () =>
   act(() => { tree = TestRenderer.create(<Harness /> as Parameters<typeof TestRenderer.create>[0]); });
   try {
     const keys = array.fields.map(field => field.id);
-    act(() => array.moveCircuitBlock(1, "up"));
+    act(() => { array.moveCircuitBlock(1, "up"); });
     expect(array.fields.map(field => field.id)).toEqual([keys[2], keys[3], keys[4], keys[0], keys[1]]);
     expect((form.getValues("exercises") ?? []).map(value => [value.id, value.exercise_order]))
       .toEqual([["c", 0], ["d", 1], ["e", 2], ["a", 3], ["b", 4]]);
-    act(() => array.moveCircuitBlock(0, "down"));
+    act(() => { array.moveCircuitBlock(0, "down"); });
     expect(array.fields.map(field => field.id)).toEqual(keys);
     expect(form.getValues("exercises")).toEqual(initial);
   } finally { act(() => tree.unmount()); }

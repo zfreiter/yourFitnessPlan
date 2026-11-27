@@ -26,13 +26,14 @@ import { CompleteWorkoutButton } from "@/features/create-workout/components/comp
 import { StrengthBuilder } from "@/features/create-workout/components/strengthBuilder";
 import { CardioBuilder } from "@/features/create-workout/components/cardioBuilder";
 import { CircuitBuilder } from "@/features/create-workout/components/circuitBuilder";
+import { SaveAsTemplate } from "./SaveAsTemplate";
 import UpdateManagerFabButton from "./updateManagerFabButton";
 
 interface ActiveWorkoutSessionProps {
   workout: Workout;
 }
 
-function ActiveWorkoutSessionContent() {
+function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
   const { theme } = useColorTheme();
   const { isUpdateNeeded } = useWorkoutSession();
   const exercises = useWatch<Workout, "exercises">({ name: "exercises" });
@@ -110,6 +111,7 @@ function ActiveWorkoutSessionContent() {
 
           <PerceivedEffortInput />
 
+          <SaveAsTemplate workoutId={workout.id} ownerId={workout.user_id} />
           <CompleteWorkoutButton />
         </ScrollView>
         {(isUpdateNeeded || hasEmptyCircuits) && <UpdateManagerFabButton />}
@@ -142,7 +144,7 @@ export default function ActiveWorkoutSession({
   return (
     <FormProvider {...methods}>
       <WorkoutSessionProvider workout={workout}>
-        <ActiveWorkoutSessionContent />
+        <ActiveWorkoutSessionContent workout={workout} />
       </WorkoutSessionProvider>
     </FormProvider>
   );

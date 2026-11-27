@@ -18,6 +18,7 @@ jest.mock("react-native", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   return {
     Pressable: "Pressable", Text: "Text", TextInput: "TextInput", View: "View",
+    Keyboard: { dismiss: jest.fn() },
     ScrollView: "ScrollView", Modal: "Modal", StyleSheet: { create: <T,>(styles: T) => styles },
     FlatList: ({ data, renderItem }: { data: Exercise[]; renderItem: (info: { item: Exercise; index: number }) => React.ReactNode }) =>
       React.createElement("View", null, data.map((item, index) => React.createElement(React.Fragment, { key: item.id }, renderItem({ item, index })))),
@@ -143,6 +144,55 @@ describe("valid-unit component contracts", () => {
     expect(other.sets[0].time).toBe(42);
   });
 
+  it("offers only catalog combinations in the Create Workout strength picker and applies a replacement's single option", () => {
+    const multi = libraryExercise("row", ["reps"]);
+    multi.unitCombinations = [["reps"], ["time", "distance"]];
+    mockLibrary.push(multi, libraryExercise("hold", ["time"]), libraryExercise("unknown", undefined));
+    const {tree, api} = mountAdd([], (methods, fields, replace) => <>
+      <ExerciseLibraryModal selectedLoggingStyle="regular" replace={replace} workoutId="workout" exerciseCount={0} />
+      {fields.length > 0 && <ManualSetField control={methods.control} exerciseFields={fields} />}
+    </>);
+    press(tree, "Choose Exercise");
+    press(tree, "unknown");
+    press(tree, "Confirm");
+    expect(api.getValues("exercises")).toEqual([]);
+    press(tree, "row");
+    const options = () => tree.root.findAllByProps({accessibilityRole: "radio"}).map(node => node.props.accessibilityLabel);
+    expect(options()).toEqual(["row: reps", "row: time + distance"]);
+    press(tree, "Confirm");
+    expect(api.getValues("exercises")).toEqual([]);
+    press(tree, "time + distance");
+    press(tree, "Confirm");
+    expect(api.getValues("exercises.0.validUnits")).toEqual(["time", "distance"]);
+    press(tree, "Add Set");
+    const before = api.getValues("exercises.0.sets");
+    press(tree, "Choose Exercise");
+    press(tree, "row");
+    expect(tree.root.findByProps({accessibilityLabel: "row: time + distance"}).props.accessibilityState.checked).toBe(true);
+    press(tree, "Confirm");
+    expect(api.getValues("exercises.0.sets")).toEqual(before);
+    press(tree, "Choose Exercise");
+    press(tree, "hold");
+    expect(options()).toEqual([]);
+    press(tree, "Confirm");
+    expect(api.getValues("exercises.0")).toMatchObject({exercise_id: "hold", validUnits: ["time"], sets: []});
+  });
+
+  it("requires an explicit permitted combination when adding a multi-option circuit exercise", () => {
+    const multi = libraryExercise("circuit", ["reps"]);
+    multi.unitCombinations = [["reps", "weight"], ["time"]];
+    mockLibrary.push(multi);
+    const append = jest.fn();
+    const tree = mount(<CircuitExercisePicker append={append} workoutId="workout" roundNumber={3} exerciseCount={0} />);
+    press(tree, "Exercise(s)");
+    press(tree, "circuit");
+    const confirm = tree.root.findAll(node => Object.is(node.type, Pressable) && typeof node.props.disabled === "boolean").at(-1)!;
+    expect(confirm.props.disabled).toBe(true);
+    press(tree, "time");
+    act(() => confirm.props.onPress());
+    expect(append.mock.calls[0][0]).toMatchObject({validUnits: ["time"], group_type: "circuit", round_number: 3, sets: []});
+  });
+
   it("auto-fills supported members with distinct IDs and correct parent ownership", () => {
     const { tree, api } = mountAdd([workoutExercise("first", ["reps", "weight"]), workoutExercise("second", ["time"])], (_, fields) =>
       <AutoFillSetField exerciseFields={fields} entryMethodSelector="auto_fill" />);
@@ -155,19 +205,55 @@ describe("valid-unit component contracts", () => {
     expect(first.sets[0].id).not.toBe(second.sets[0].id);
   });
 
-  it.each(cases)("creates circuit sets with only supported metrics: $label", ({ units }) => {
+  it.each(cases)("starts a circuit exercise with no sets and preserves its tracking units: $label", ({ units }) => {
     mockLibrary.push(libraryExercise("circuit", units));
     const append = jest.fn();
     const tree = mount(<CircuitExercisePicker append={append} workoutId="workout" roundNumber={1} exerciseCount={0} />);
     press(tree, "Exercise(s)");
     press(tree, "circuit");
     const confirm = tree.root.findAll(node => Object.is(node.type, Pressable)).find(node => typeof node.props.disabled === "boolean");
-    expect(confirm?.props.disabled).toBe(false);
+    expect(confirm?.props.disabled).toBe(!units?.length);
     act(() => confirm!.props.onPress());
+    if (!units?.length) {
+      expect(append).not.toHaveBeenCalled();
+      return;
+    }
     expect(append).toHaveBeenCalledTimes(1);
     const result: WorkoutExercise = append.mock.calls[0][0];
     expect(result.validUnits).toEqual(units ?? []);
-    expect(supported(result.sets[0])).toEqual(metrics.filter(unit => units?.includes(unit)));
+    expect(result.sets).toEqual([]);
+  });
+
+  it("adds a Strength exercise without sets through the exercise picker and submit button", () => {
+    mockLibrary.push(libraryExercise("row", ["reps", "weight"]));
+    const append = jest.fn();
+    const {tree} = mountAdd([], (_methods, _fields, replace) => <>
+      <ExerciseLibraryModal selectedLoggingStyle="regular" replace={replace} workoutId="workout" exerciseCount={0} />
+      <AddExerciseButton setModalVisible={() => {}} appendExercise={append} />
+    </>);
+    press(tree, "Choose Exercise");
+    press(tree, "row");
+    press(tree, "Confirm");
+    press(tree, "Add exercise(s)");
+    expect(append).toHaveBeenCalledWith(expect.objectContaining({exercise_id: "row", validUnits: ["reps", "weight"], sets: []}));
+  });
+
+  it.each([null, "circuit"] as const)("adds a set later and deletes the final set without deleting a %s exercise", groupType => {
+    const exercise = {...workoutExercise("row", ["time", "distance"]), group_type: groupType,
+      ...(groupType && {group_id: "round", circuit_id: "round", round_number: 3})};
+    let api!: ReturnType<typeof useForm<CreateWorkoutForm>>;
+    function Harness() {
+      api = useForm<CreateWorkoutForm>({defaultValues: {exercises: [exercise]}});
+      return <FormProvider {...api}><ExerciseCard exercise={exercise} exerciseOrder={0} /></FormProvider>;
+    }
+    const tree = mount(<Harness />);
+    expect(tree.root.findAllByType(SetCardEditor)).toHaveLength(0);
+    press(tree, "+ Add Set");
+    const [set] = api.getValues("exercises.0.sets")!;
+    expect(set).toMatchObject({workout_exercise_id: "row", set_order: 1, time: 0, distance: 0});
+    expect(supported(set)).toEqual(["time", "distance"]);
+    act(() => tree.root.findByProps({accessibilityLabel: "Remove set 1"}).props.onPress());
+    expect(api.getValues("exercises")).toEqual([exercise]);
   });
 
   it("edits only distance/time and clears stale weight when units change", () => {
@@ -190,5 +276,39 @@ describe("valid-unit component contracts", () => {
     expect(inputs(editor)).toHaveLength(2);
     act(() => { inputs(editor)[0].props.onChangeText("4.5"); inputs(editor)[1].props.onChangeText("60"); });
     expect(api.getValues("exercises.0.sets.0")).toMatchObject({ distance: 4.5, time: 60, weight: undefined });
+  });
+
+  it("renumbers sets in the workout editor after deleting a middle set and appending another", () => {
+    const exercise = workoutExercise("first", ["reps", "weight"]);
+    exercise.sets = [1, 2, 3].map(order => ({
+      id: `set-${order}`, workout_exercise_id: exercise.id, set_order: order, reps: order * 5, weight: order * 10,
+      is_warmup: order === 1 ? 1 : 0, is_max: order === 3 ? 1 : 0,
+    }));
+    let api!: ReturnType<typeof useForm<CreateWorkoutForm>>;
+    function Harness() {
+      api = useForm<CreateWorkoutForm>({defaultValues: {exercises: [exercise]}});
+      return <FormProvider {...api}><ExerciseCard exercise={exercise} exerciseOrder={0} /></FormProvider>;
+    }
+    const tree = mount(<Harness />);
+    act(() => tree.root.findByProps({accessibilityLabel: "Remove set 2"}).props.onPress());
+    press(tree, "+ Add Set");
+    expect(api.getValues("exercises.0.sets")).toMatchObject([
+      {id: "set-1", set_order: 1, reps: 5, weight: 10, is_warmup: 1, is_max: 0},
+      {id: "set-3", set_order: 2, reps: 15, weight: 30, is_warmup: 0, is_max: 1},
+      {set_order: 3, reps: 0, weight: 0, is_warmup: 0, is_max: 0},
+    ]);
+  });
+
+  it("renumbers both manual set lists when deleting a paired set in Create Workout", () => {
+    const {tree, api} = mountAdd([workoutExercise("first", ["reps"]), workoutExercise("second", ["time"])], (methods, fields) =>
+      <ManualSetField control={methods.control} exerciseFields={fields} />);
+    for (let index = 0; index < 3; index++) press(tree, "Add Set");
+    const before = api.getValues("exercises").map(exercise => exercise.sets[2].id);
+    act(() => tree.root.findAllByType(SetCardCreator).find(card => card.props.setIndex === 1)!.props.onRemove());
+    press(tree, "Add Set");
+    const sets = api.getValues("exercises").map(exercise => exercise.sets);
+    expect(sets.map(list => list.map(set => set.set_order))).toEqual([[1, 2, 3], [1, 2, 3]]);
+    expect(sets.map(list => list[1].id)).toEqual(before);
+    expect(sets.map(list => supported(list[1]))).toEqual([["reps"], ["time"]]);
   });
 });

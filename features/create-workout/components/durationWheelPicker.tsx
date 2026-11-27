@@ -9,7 +9,8 @@ import {
   Animated,
   Dimensions,
 } from "react-native";
-import { useFormContext } from "react-hook-form";
+import { useFormContext, useWatch } from "react-hook-form";
+import type { CreateWorkoutForm } from "@/types/interfaces/types";
 import { useColorTheme } from "@/context/colorThemeContext";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import * as Haptics from "expo-haptics";
@@ -32,8 +33,11 @@ const dataMinutes = [...Array(301).keys()].map((index) => ({
 
 export default function DurationWheelPicker() {
   const [modalVisible, setModalVisible] = useState(false);
-  const { setValue, getValues } = useFormContext();
-  const [minute, setMinute] = useState(getValues("duration"));
+  const { control, setValue } = useFormContext<CreateWorkoutForm>();
+  const minute = useWatch({ control, name: "duration" }) ?? 0;
+  const minuteOptions = minute > 300
+    ? [...dataMinutes, { value: minute, label: convertMinutesToHoursAndMinutes(minute) }]
+    : dataMinutes;
   const { theme } = useColorTheme();
 
   // 🔥 Animation values
@@ -138,11 +142,10 @@ export default function DurationWheelPicker() {
                   fontSize: 18,
                 }}
                 visibleItemCount={5}
-                data={dataMinutes}
+                data={minuteOptions}
                 value={minute}
                 width="80%"
                 onValueChanged={({ item: { value } }) => {
-                  setMinute(value);
                   setValue("duration", value);
                 }}
                 enableScrollByTapOnItem

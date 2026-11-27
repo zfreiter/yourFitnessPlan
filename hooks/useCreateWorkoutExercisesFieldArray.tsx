@@ -32,13 +32,45 @@ export function useWorkoutExercisesFieldArray() {
     fieldArray.remove(index);
     normalizePositions();
   };
-  const moveBlock = (blockIndex: number, direction: "up" | "down", circuit: boolean) => {
+  const removeTemplateExercise = (index: number) => {
+    const exercises = getValues("exercises") ?? [];
+    const exercise = exercises[index];
+    if (exercise?.group_type === "superset" || exercise?.group_type === "compound_set") {
+      const partner = exercises.findIndex((row, position) => position !== index && row.group_id === exercise.group_id);
+      if (partner >= 0) {
+        setValue(`exercises.${partner}.group_id`, null);
+        setValue(`exercises.${partner}.group_type`, null);
+      }
+    }
+    remove(index);
+  };
+  const moveCircuitMember = (index: number, direction: "up" | "down") => {
+    const exercises = getValues("exercises") ?? [];
+    const target = index + (direction === "up" ? -1 : 1);
+    const exercise = exercises[index];
+    if (!exercise?.circuit_id || exercises[target]?.circuit_id !== exercise.circuit_id) return;
+    fieldArray.move(index, target);
+    normalizePositions();
+    return exercise.id;
+  };
+  const appendToCircuit: UseFieldArrayAppend<CreateWorkoutForm, "exercises"> = (value, options) => {
+    const additions = Array.isArray(value) ? value : [value];
+    if (!additions.length) return;
+    const exercises = getValues("exercises") ?? [];
+    const last = exercises.reduce((position, exercise, index) => exercise.circuit_id === additions[0].circuit_id ? index : position, -1);
+    if (last === -1) append(value, options);
+    else {
+      fieldArray.insert(last + 1, additions, options);
+      normalizePositions();
+    }
+  };
+  const moveBlock = (blockIndex: number, direction: "up" | "down", circuit?: boolean) => {
     const current = getValues("exercises") ?? [];
     const blocks = buildExerciseMovementBlocks(current);
     const target = blockIndex + (direction === "up" ? -1 : 1);
-    if (!blocks[blockIndex] || !blocks[target] ||
-        (blocks[blockIndex].type === "circuit") !== circuit ||
-        (blocks[target].type === "circuit") !== circuit) return;
+    if (!blocks[blockIndex] || !blocks[target]) return;
+    if (circuit !== undefined && ((blocks[blockIndex].type === "circuit") !== circuit ||
+        (blocks[target].type === "circuit") !== circuit)) return;
     const desired = moveExerciseBlock(current, blockIndex, direction);
     // Move existing rows rather than replacing values, so RHF keeps its keys and
     // nested set data. Track positions locally across multi-member block moves.
@@ -51,8 +83,9 @@ export function useWorkoutExercisesFieldArray() {
       }
     });
     normalizePositions();
+    return blocks[blockIndex].exercises[0].id;
   };
   const moveStrengthBlock = (blockIndex: number, direction: "up" | "down") => moveBlock(blockIndex, direction, false);
   const moveCircuitBlock = (blockIndex: number, direction: "up" | "down") => moveBlock(blockIndex, direction, true);
-  return { ...fieldArray, append, remove, moveStrengthBlock, moveCircuitBlock };
+  return { ...fieldArray, append, remove, removeTemplateExercise, appendToCircuit, moveCircuitMember, moveStrengthBlock, moveCircuitBlock, moveBlock };
 }

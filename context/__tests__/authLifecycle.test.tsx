@@ -96,6 +96,24 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => tree?.unmount()); jest.clearAllMocks(); });
 
+it("invalidates a captured session before rendering an account change or same-account re-login", async () => {
+  await mount(session("user"));
+  const original = auth;
+  expect(original.isCurrentSession("user", original.sessionKey)).toBe(true);
+  await act(async () => {
+    mockListener("SIGNED_IN", session("other-user"));
+    expect(original.isCurrentSession("user", original.sessionKey)).toBe(false);
+  });
+  const other = auth;
+  expect(other.isCurrentSession("other-user", other.sessionKey)).toBe(true);
+  await act(async () => {
+    mockListener("SIGNED_OUT", null);
+    mockListener("SIGNED_IN", session("other-user"));
+    expect(other.isCurrentSession("other-user", other.sessionKey)).toBe(false);
+  });
+  expect(auth.isCurrentSession("other-user", auth.sessionKey)).toBe(true);
+});
+
 it.each(["user", "other-user"])("signs out and immediately signs in as %s without restarting", async id => {
   await mount(session("user"));
   const initializedMounts = mounts, initializedCleanups = cleanups;

@@ -2,7 +2,7 @@ import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 import { parseScheduledDate } from "@/utils/scheduledDate";
 import { buildWorkoutChanges } from "@/utils/workoutChangeUtils";
 import { exerciseService } from "@/services/exerciseService";
-import { workoutService } from "@/services/workoutService";
+import { workoutService, type WorkoutSaveResult } from "@/services/workoutService";
 import {
   CreateWorkoutForm,
   Exercise,
@@ -99,7 +99,8 @@ interface WorkoutContextType {
     workoutUpdates: Partial<Workout> | undefined,
     setUpdates: ExerciseSet[],
     workoutId: string,
-  ) => Promise<{ success: boolean; error?: string }>;
+    expectedBaseline: Workout,
+  ) => Promise<WorkoutSaveResult>;
   deleteWorkout: (
     userId: string,
     workoutToDelete: string,
@@ -307,23 +308,24 @@ export function WorkoutProvider({ children }: PropsWithChildren) {
     workoutUpdates: Partial<Workout> | undefined,
     setUpdates: ExerciseSet[],
     workoutId: string,
-  ): Promise<{ success: boolean; error?: string }> {
+    expectedBaseline: Workout,
+  ): Promise<WorkoutSaveResult> {
     try {
       if (!isCurrent() || userId !== activeUserId.current) return { success: false, error: "Workout owner changed" };
-      const stored = await workoutService.getWorkoutById(userId, workoutId);
-      if (!stored) return { success: false, error: "Workout not found" };
+      const stored = expectedBaseline;
+      if (!stored || stored.id !== workoutId || stored.user_id !== userId) return { success: false, error: "Workout baseline required" };
       const updated: Workout = {
         ...stored, ...workoutUpdates, id: stored.id, user_id: stored.user_id,
         exercises: stored.exercises.map(exercise => ({ ...exercise,
           sets: exercise.sets.map(set => setUpdates.find(update => update.id === set.id) ?? set),
         })),
       };
-      const result = await workoutService.updateWorkout(userId, workoutId, buildWorkoutChanges(stored, updated));
+      const result = await workoutService.updateWorkout(userId, workoutId, buildWorkoutChanges(stored, updated), stored);
       if (result.success) {
         if (result.data) insertWorkout(result.data);
         else if (isCurrent() && userId === activeUserId.current) reportCommittedReloadFailure(updated);
       }
-      return { success: result.success, error: result.error };
+      return result;
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : "Failed to save workout" };
     }

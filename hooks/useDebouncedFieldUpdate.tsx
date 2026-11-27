@@ -3,10 +3,12 @@ import { workoutService } from "@/services/workoutService";
 import { useWorkout } from "@/context/workoutContext";
 import { useRef } from "react";
 import { useAuth } from "@/context/authContext";
+import type { Workout } from "@/types/interfaces/types";
 
 interface Props {
   fieldName: string;
   workoutId: string;
+  expectedBaseline: Workout;
   onSuccess?: (
     workoutId: string,
     field: string | number,
@@ -18,6 +20,7 @@ interface Props {
 export function useDebouncedFieldUpdate({
   fieldName,
   workoutId,
+  expectedBaseline,
   onSuccess,
   onError,
 }: Props): ReturnType<typeof debounce> {
@@ -33,6 +36,7 @@ export function useDebouncedFieldUpdate({
           workoutId,
           fieldName,
           value,
+          expectedBaseline,
         );
         console.log("result", result);
         if (result.success) {

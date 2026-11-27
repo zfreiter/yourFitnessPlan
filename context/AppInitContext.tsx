@@ -5,6 +5,7 @@ import { View, Text, ActivityIndicator, useColorScheme } from "react-native";
 import { supabase } from "@/lib/supabaseClient";
 import { getMeta, META_KEYS, setMeta } from "@/utils/appMeta";
 import { getDB, resetDBConnection } from "@/services/database";
+import { readCatalogValidUnits } from "@/utils/exerciseTracking";
 
 interface AppInitContextType {
   isAppInitLoading: boolean;
@@ -109,10 +110,10 @@ export function AppInitProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      if (exercise.valid_units?.length) {
+      for (const units of readCatalogValidUnits(exercise.valid_units)) {
         await db.runAsync(
           `INSERT OR IGNORE INTO exercise_unit_combinations (exercise_id, unit_combination) VALUES (?, ?)`,
-          [exercise.id, exercise.valid_units.join("||")],
+          [exercise.id, units.join("||")],
         );
       }
     }

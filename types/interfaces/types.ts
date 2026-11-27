@@ -93,6 +93,7 @@ export interface Exercise {
   description: string;
   types: WorkoutType[];
   validUnits: ValidUnit[];
+  unitCombinations?: ValidUnit[][];
   musclesTargeted: string[];
   equipment: string[];
   difficulty: Difficulty;

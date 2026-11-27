@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, StyleSheet } from "react-native";
+import { Alert, View, Text, StyleSheet } from "react-native";
 import { Picker } from "@react-native-picker/picker";
 import {
   CreateWorkoutForm,
@@ -10,12 +10,12 @@ import { useColorTheme } from "@/context/colorThemeContext";
 
 interface WorkoutTypePickerProps {
   errors: FieldErrors<CreateWorkoutForm>;
-  onTypeChange: (type: WorkoutTypeOptions) => void;
+  confirmContentReset?: boolean;
 }
 
 export const WorkoutTypePicker = ({
   errors,
-  onTypeChange,
+  confirmContentReset,
 }: WorkoutTypePickerProps) => {
   const { control, reset, getValues } = useFormContext<CreateWorkoutForm>();
   const { theme } = useColorTheme();
@@ -45,8 +45,9 @@ export const WorkoutTypePicker = ({
             required: true,
             validate: (value) => value !== "Select workout",
           }}
-          render={({ field: { onChange, value } }) => (
+          render={({ field: { value } }) => (
             <Picker
+              accessibilityLabel="Workout type"
               mode="dialog"
               selectionColor={theme.color.textPrimary}
               dropdownIconColor={theme.color.accent}
@@ -58,15 +59,21 @@ export const WorkoutTypePicker = ({
               onBlur={() => setInputFieldFocused("")}
               selectedValue={value}
               onValueChange={(val) => {
-                reset({
+                if (val === getValues("workoutType")) return;
+                const changeType = () => reset({
                   ...getValues(),
                   workoutType: val,
                   exercises: [],
                   cardio_entries: [],
                   circuit_rounds: [],
                 });
-                onChange(val);
-                onTypeChange(val);
+                const {exercises, cardio_entries, circuit_rounds} = getValues();
+                if (confirmContentReset && (exercises?.length || cardio_entries?.length || circuit_rounds?.length)) {
+                  Alert.alert("Change workout type?", "Changing the workout type clears the exercises, circuits, and cardio entries in this draft.", [
+                    {text: "Continue Editing", style: "cancel"},
+                    {text: "Change Type", style: "destructive", onPress: changeType},
+                  ]);
+                } else changeType();
               }}
             >
               {(

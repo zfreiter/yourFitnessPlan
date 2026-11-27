@@ -18,12 +18,14 @@ interface AddCardioModalProps {
   append: UseFieldArrayAppend<CreateWorkoutForm, "cardio_entries">;
   remove: UseFieldArrayRemove;
   cardioEntriesCount: number;
+  templateEditing?: boolean;
 }
 export default function AddCardioModal({
   isFinisher = false,
   append,
   remove,
   cardioEntriesCount,
+  templateEditing,
 }: AddCardioModalProps) {
   const [cardioLibraryKey, setCardioLibraryKey] = useState(0);
   const [modalVisible, setModalVisible] = useState<boolean>(false);
@@ -53,7 +55,7 @@ export default function AddCardioModal({
           },
         ]}
       >
-        <Text>+ Cardio</Text>
+        <Text style={{ color: theme.color.textOnAccent }}>+ Cardio</Text>
       </Pressable>
       {modalVisible && (
         <Modal
@@ -96,6 +98,7 @@ export default function AddCardioModal({
                 workoutId={getValues("id")}
                 cardioEntriesCount={cardioEntriesCount}
                 onEntryChange={setSelectedCardioEntry}
+                templateEditing={templateEditing}
               />
 
               <AddCardioButton

@@ -15,7 +15,10 @@ jest.mock("@/context/AppInitContext", () => ({ useAppInit: () => ({ isDbReady: t
 jest.mock("@/lib/supabaseClient", () => ({ supabase: {} }));
 jest.mock("@/services/database", () => ({}));
 jest.mock("@/services/profileService", () => ({ profileService: { getProfile: jest.fn().mockResolvedValue({ id: "user" }) } }));
-jest.mock("@/services/syncService", () => ({ syncService: { sync: jest.fn(), refreshWorkouts: jest.fn(), isSyncActive: () => false, subscribeSyncActivity: () => () => {} } }));
+jest.mock("@/services/syncService", () => ({ syncService: {
+  sync: jest.fn(), refreshWorkouts: jest.fn(), syncOnStartup: jest.fn(), refreshFromSettings: jest.fn(),
+  isSyncActive: () => false, subscribeSyncActivity: () => () => {},
+} }));
 jest.mock("@/services/workoutService", () => ({ workoutService: { getAllWorkouts: jest.fn() } }));
 jest.mock("@/services/exerciseService", () => ({ exerciseService: { getExercises: jest.fn().mockResolvedValue([]) } }));
 jest.mock("@/services/setService", () => ({ setService: {} }));
@@ -120,4 +123,54 @@ it("does not let stale refresh or startup callbacks request sync after switching
     await act(async () => { expect((await oldRefresh()).success).toBe(false); await oldReset(); });
     expect(syncService.sync).not.toHaveBeenCalled(); expect(syncService.refreshWorkouts).not.toHaveBeenCalled();
   } finally { mockUser.id = "user"; }
+});
+
+it("uses the enabled startup and Settings paths and keeps template failure separate from workout refresh", async () => {
+  const flag = "EXPO_PUBLIC_WORKOUT_TEMPLATE_UPLOAD";
+  const previous = process.env[flag];
+  process.env[flag] = "1";
+  try {
+    const templateUpload = {status: "failed"} as const;
+    jest.mocked(syncService.syncOnStartup).mockResolvedValue({workout: {success: true}, templateUpload});
+    const completedUpload = {status: "completed", result: {uploaded: 1, replayed: 0, conflictedChains: 0,
+      blockedChains: 0, retryableFailures: 0, sessionCancelled: false, chainFailures: []},} satisfies NonNullable<Awaited<ReturnType<typeof syncService.refreshFromSettings>>["templateUpload"]>;
+    const templateDownload = {status: "incomplete", counts: {pages: 1, imported: 1, conflicted: 0, unchanged: 0},
+      reason: "fetch_failed", error: "Workout template download page failed"} as const;
+    let finishTemplates!: () => void;
+    const templates = new Promise<void>(resolve => { finishTemplates = resolve; });
+    jest.mocked(syncService.refreshFromSettings).mockImplementation(async (_client, _owner, _current, onWorkout) => {
+      localRows = [{...fixture(), name: "Refreshed with template error"}];
+      onWorkout?.({success: true});
+      await templates;
+      return {workout: {success: true}, templateUpload: completedUpload, templateDownload};
+    });
+    await mount();
+    expect(syncService.syncOnStartup).toHaveBeenCalledTimes(1);
+    expect(syncService.sync).not.toHaveBeenCalled();
+    expect(sync.templateUpload).toEqual(templateUpload);
+
+    await act(async () => {
+      mockNetworkListener?.({isConnected: true, isInternetReachable: true});
+      workouts.insertWorkout({...fixture(), name: "Local edit"});
+    });
+    expect(NetInfo.addEventListener).not.toHaveBeenCalled();
+    expect(syncService.syncOnStartup).toHaveBeenCalledTimes(1);
+    expect(syncService.refreshFromSettings).not.toHaveBeenCalled();
+
+    const priorRevision = sync.workoutRevision;
+    let refresh!: ReturnType<typeof sync.refreshWorkouts>;
+    await act(async () => { refresh = sync.refreshWorkouts(); });
+    expect(workouts.workouts).toEqual(localRows);
+    expect(sync.workoutRevision).toBe(priorRevision + 1);
+    expect(sync.isSyncing).toBe(true);
+    await act(async () => { finishTemplates(); expect(await refresh).toEqual({success: true, templateUpload: completedUpload, templateDownload}); });
+    expect(sync.templateDownload).toEqual(templateDownload);
+    expect(syncService.refreshFromSettings).toHaveBeenCalledTimes(1);
+    expect(syncService.refreshWorkouts).not.toHaveBeenCalled();
+    expect(sync.workoutRevision).toBe(priorRevision + 1);
+    expect(tree.root.findAllByType("Text" as any).some(node => node.props.accessibilityRole === "alert")).toBe(false);
+  } finally {
+    if (previous === undefined) delete process.env[flag];
+    else process.env[flag] = previous;
+  }
 });

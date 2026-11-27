@@ -114,7 +114,7 @@ it("edits, adds and removes sets on moved group members without crossing exercis
   const add = card(tree, "b").findAllByType(host("Pressable")).find(button => button.findAllByType(host("Text")).some(text => text.props.children === "+ Add Set"))!;
   act(() => add.props.onPress());
   act(() => { card(tree, "b").findAllByType(host("TextInput"))[3].props.onChangeText("345"); });
-  act(() => card(tree, "a").findAllByType(SetCardEditor)[0].findByType(host("Pressable")).props.onPress());
+  act(() => card(tree, "a").findAllByType(SetCardEditor)[0].findByProps({ accessibilityLabel: "Remove set 1" }).props.onPress());
   move(tree, "Move a and b down");
   const [c, a, b] = form.getValues("exercises");
   expect(c.sets).toEqual(exercise("c").sets);
@@ -182,7 +182,7 @@ it("keeps nested set fields bound to their exercise after moves, edits, addition
   act(() => add.props.onPress());
   expect(card(tree, "a").findAllByType(host("TextInput"))).toHaveLength(2);
   act(() => { card(tree, "a").findAllByType(host("TextInput"))[1].props.onChangeText("789"); });
-  const remove = card(tree, "b").findAllByType(SetCardEditor)[0].findByType(host("Pressable"));
+  const remove = card(tree, "b").findAllByType(SetCardEditor)[0].findByProps({ accessibilityLabel: "Remove set 1" });
   act(() => remove.props.onPress());
   const [b, c, a] = form.getValues("exercises");
   expect(b.sets).toHaveLength(1); expect(b.sets[0]).toMatchObject({ id: "b-set-1", reps: 321, workout_exercise_id: "b" });
@@ -197,6 +197,7 @@ it("keeps nested set fields bound to their exercise after moves, edits, addition
 
 it("marks a saved reorder dirty and retains it through a failed save and explicit retry", async () => {
   const mounted = mount(fixture(), true);
+  await act(async () => {});
   expect(mounted.session.isUpdateNeeded).toBe(false);
   move(mounted.tree, "Move a down");
   expect(mounted.session.isUpdateNeeded).toBe(true); expectNoPersistence();
@@ -215,8 +216,9 @@ it("marks a saved reorder dirty and retains it through a failed save and explici
   expect(ids(mounted.form)).toEqual(["b", "a", "c"]);
 });
 
-it("returns to a clean saved state when movement is undone before saving", () => {
+it("returns to a clean saved state when movement is undone before saving", async () => {
   const mounted = mount(fixture(), true);
+  await act(async () => {});
   move(mounted.tree, "Move a down"); expect(mounted.session.isUpdateNeeded).toBe(true);
   move(mounted.tree, "Move a up"); expect(mounted.session.isUpdateNeeded).toBe(false);
   expectNoPersistence();

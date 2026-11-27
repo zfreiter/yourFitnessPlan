@@ -2,18 +2,22 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 import { Text } from "react-native";
 import { supabase } from "@/lib/supabaseClient";
-import { syncService } from "@/services/syncService";
+import { syncService, type CoordinatedTemplateUpload, type CoordinatedTemplateDownload } from "@/services/syncService";
+import { isWorkoutTemplateUploadEnabled } from "@/services/workoutTemplateUploadFlag";
 import { useAppInit } from "./AppInitContext";
 import { useAuth } from "./authContext";
 import { profileService } from "@/services/profileService";
 
-interface SyncContextType {
+type TemplateOutcomes = {templateUpload?: CoordinatedTemplateUpload; templateDownload?: CoordinatedTemplateDownload};
+
+interface SyncContextType extends TemplateOutcomes {
   isSyncLoading: boolean;
   isSyncing: boolean;
   isProfileSet: boolean;
   resetSync: () => Promise<void>;
-  refreshWorkouts: () => Promise<{ success: boolean; error?: string }>;
+  refreshWorkouts: () => Promise<{ success: boolean; error?: string } & TemplateOutcomes>;
   workoutRevision: number;
+
 }
 
 const SyncContext = createContext<SyncContextType>({
@@ -33,6 +37,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [isSyncing, setIsSyncing] = useState(true);
   const [workoutRevision, setWorkoutRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [templateOutcome, setTemplateOutcome] = useState<{scope: string; outcomes: TemplateOutcomes}>();
   const { isDbReady } = useAppInit();
   const { user, sessionKey } = useAuth();
   const isCurrent = useSessionLifetime();
@@ -66,18 +71,35 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     if (!user || !isCurrent()) return { success: false, error: "Not signed in" };
     begin();
     const requestUser = user.id;
+    const current = () => isCurrent() && activeUser.current === requestUser;
+    let templates: TemplateOutcomes = {};
+    let workoutPublished = false;
+    const publishWorkout = (result: {success: boolean; error?: string}) => {
+      if (!current() || workoutPublished) return;
+      workoutPublished = true;
+      if (result.success) setWorkoutRevision(revision => revision + 1);
+      else setError(result.error ?? "");
+    };
     try {
       setError(null);
-      const result = await syncService.refreshWorkouts(supabase, user.id);
-      if (!isCurrent() || activeUser.current !== requestUser) return { success: false, error: "User changed" };
+      const combined = isWorkoutTemplateUploadEnabled()
+        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout)
+        : {workout: await syncService.refreshWorkouts(supabase, requestUser)};
+      if (!current()) return { success: false, error: "User changed" };
+      if ("templateUpload" in combined && combined.templateUpload) {
+        templates = {templateUpload: combined.templateUpload};
+        if (combined.templateDownload) templates.templateDownload = combined.templateDownload;
+        setTemplateOutcome({scope: scopeKey, outcomes: templates});
+      }
+      const result = combined.workout;
       if (!result.success) throw new Error(result.error);
-      setWorkoutRevision(revision => revision + 1);
+      publishWorkout(result);
       await onComplete?.();
-      return { success: true };
+      return {success: true, ...templates};
     } catch (err) {
       const message = err instanceof Error ? err.message : "Refresh failed";
       if (isCurrent() && activeUser.current === requestUser) setError(message);
-      return { success: false, error: message };
+      return {success: false, error: message, ...templates};
     } finally {
       end();
     }
@@ -120,21 +142,34 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const initializeSync = async () => {
+  const initializeSync = async (startup = false) => {
     if (!user || !isProfileSet || !isCurrent()) {
       console.log("Cannot initialize sync, user or profile not set");
       return;
     }
 
     const requestUser = user.id;
+    const current = () => isCurrent() && activeUser.current === requestUser;
+    let workoutPublished = false;
+    const publishWorkout = (result: {success: true} | {success: false; error: unknown}) => {
+      if (!current() || workoutPublished) return;
+      workoutPublished = true;
+      if (result.success) {
+        setWorkoutRevision(revision => revision + 1);
+        setError(null);
+      } else setError(result.error instanceof Error ? result.error.message : "Sync error");
+    };
     begin();
 
     try {
 
-      await syncService.sync(supabase, user?.id);
-      if (!isCurrent() || activeUser.current !== requestUser) return;
-      setWorkoutRevision(revision => revision + 1);
-      setError(null);
+      if (startup && isWorkoutTemplateUploadEnabled()) {
+        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout);
+        if (!current()) return;
+        if (templateUpload || templateDownload) setTemplateOutcome({scope: scopeKey, outcomes: {templateUpload, templateDownload}});
+        if (!workout.success) throw workout.error;
+      } else await syncService.sync(supabase, requestUser);
+      publishWorkout({success: true});
     } catch (err) {
       console.error("Sync error:", err);
       if (isCurrent() && activeUser.current === requestUser) setError(err instanceof Error ? err.message : "Sync error");
@@ -154,7 +189,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isDbReady || !user || !isProfileSet) return;
     console.log("Initializing sync on app start...");
-    initializeSync();
+    initializeSync(true);
   }, [isDbReady, user?.id, sessionKey, isProfileSet]);
 
 
@@ -164,9 +199,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         isSyncLoading,
         isSyncing: isSyncing || requests > 0,
         isProfileSet,
-        resetSync: initializeSync,
+        resetSync: () => initializeSync(),
         refreshWorkouts,
         workoutRevision,
+        ...(templateOutcome?.scope === scopeKey ? templateOutcome.outcomes : undefined),
       }}
     >
       {error && <Text accessibilityRole="alert" style={{ color: "red", textAlign: "center" }}>{error}</Text>}

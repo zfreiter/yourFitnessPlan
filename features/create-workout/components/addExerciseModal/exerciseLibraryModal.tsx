@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Modal,
   ScrollView,
+  Keyboard,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import React, { useState, useMemo, useEffect } from "react";
@@ -17,6 +18,9 @@ import { useWorkout } from "@/context/workoutContext";
 import { UseFieldArrayReplace, useFormContext } from "react-hook-form";
 import * as Crypto from "expo-crypto";
 import { buildExerciseSelection } from "../../utils/exerciseSelection";
+import { closeModalOnBack } from "../../utils/modalBack";
+import { selectedTrackingUnits } from "@/utils/exerciseTracking";
+import { TrackingCombinationPicker } from "../trackingCombinationPicker";
 
 interface ExerciseLibraryModalProps {
   selectedLoggingStyle: string;
@@ -74,6 +78,7 @@ export function ExerciseLibraryModal({
     null,
   );
   const [modalVisible, setModalVisible] = useState(false);
+  const [tracking, setTracking] = useState<ReadonlyMap<string, ValidUnit[]>>(() => new Map());
   const [search, setSearch] = useState("");
   const [activeMuscle, setActiveMuscle] = useState(["All"]);
   const [activeEquipment, setActiveEquipment] = useState(["All"]);
@@ -81,8 +86,21 @@ export function ExerciseLibraryModal({
 
   const { exercises } = useWorkout();
   const { getValues } = useFormContext<AddExerciseForm>();
+  const configuredUnits = (exercise: Exercise) => selectedTrackingUnits(exercise,
+    tracking.get(exercise.id) ?? getValues("exercises").find(row => row.exercise_id === exercise.id)?.validUnits);
+
+  const closeModal = () => {
+    Keyboard.dismiss();
+    setModalVisible(false);
+  };
+
+  useEffect(() => {
+    // Also dismiss if navigation or the parent modal unmounts an open picker.
+    if (modalVisible) return () => Keyboard.dismiss();
+  }, [modalVisible]);
 
   const handleExerciseConfirm = (selected: Exercise[]) => {
+    Keyboard.dismiss();
     const previousExercises = getValues("exercises");
 
     const groupType: "superset" | "compound_set" | null =
@@ -98,6 +116,7 @@ export function ExerciseLibraryModal({
       exerciseOrderStart: exerciseCount ?? 0,
       groupType,
       createId: Crypto.randomUUID,
+      trackingSelections: new Map(selected.map(exercise => [exercise.id, configuredUnits(exercise)!])),
     });
     replace(replacement);
   };
@@ -130,10 +149,9 @@ export function ExerciseLibraryModal({
     (activeMuscle.includes("All") ? 0 : activeMuscle.length) +
     (activeEquipment.includes("All") ? 0 : activeEquipment.length);
 
-  const isReadyToConfirm =
-    selectedLoggingStyle === "regular"
+  const isReadyToConfirm = (selectedLoggingStyle === "regular"
       ? chosenExercises?.length === 1
-      : chosenExercises?.length === 2;
+      : chosenExercises?.length === 2) && chosenExercises?.every(exercise => !!configuredUnits(exercise));
 
   useEffect(() => {
     if (!modalVisible) {
@@ -142,6 +160,7 @@ export function ExerciseLibraryModal({
       setActiveEquipment(["All"]);
       setShowFilters(false);
       setChosenExercises(null);
+      setTracking(new Map());
     }
   }, [modalVisible]);
 
@@ -160,11 +179,11 @@ export function ExerciseLibraryModal({
           },
         ]}
       >
-        <Text style={{ color: theme.color.textPrimary }}>Choose Exercise</Text>
+        <Text style={{ color: theme.color.textOnAccent }}>Choose Exercise</Text>
       </Pressable>
 
       {/* MODAL */}
-      <Modal visible={modalVisible} animationType="slide">
+      <Modal visible={modalVisible} animationType="slide" onRequestClose={() => closeModalOnBack(closeModal)}>
         <SafeAreaView
           style={{ flex: 1, backgroundColor: theme.color.background }}
           edges={["top", "bottom"]}
@@ -174,7 +193,7 @@ export function ExerciseLibraryModal({
             <Text style={[styles.title, { color: theme.color.textPrimary }]}>
               Select Exercise
             </Text>
-            <Pressable onPress={() => setModalVisible(false)}>
+            <Pressable onPress={closeModal}>
               <Ionicons
                 name="close"
                 size={24}
@@ -224,7 +243,7 @@ export function ExerciseLibraryModal({
               <Ionicons
                 name="options"
                 size={18}
-                color={theme.color.textPrimary}
+                color={activeFilterCount > 0 ? theme.color.textOnAccent : theme.color.textPrimary}
               />
             </Pressable>
           </View>
@@ -239,7 +258,7 @@ export function ExerciseLibraryModal({
                 MUSCLE GROUP
               </Text>
 
-              <ScrollView>
+              <ScrollView keyboardShouldPersistTaps="handled">
                 <View style={styles.wrapContainer}>
                   {MUSCLE_GROUPS.map((item) => (
                     <Pressable
@@ -269,7 +288,7 @@ export function ExerciseLibraryModal({
                         },
                       ]}
                     >
-                      <Text style={{ color: theme.color.textPrimary }}>
+                      <Text style={{ color: activeMuscle.includes(item) ? theme.color.textOnAccent : theme.color.textPrimary }}>
                         {item}
                       </Text>
                     </Pressable>
@@ -284,7 +303,7 @@ export function ExerciseLibraryModal({
                 EQUIPMENT
               </Text>
 
-              <ScrollView>
+              <ScrollView keyboardShouldPersistTaps="handled">
                 <View style={styles.wrapContainer}>
                   {EQUIPMENT_OPTIONS.map((item) => (
                     <Pressable
@@ -314,7 +333,7 @@ export function ExerciseLibraryModal({
                         },
                       ]}
                     >
-                      <Text style={{ color: theme.color.textPrimary }}>
+                      <Text style={{ color: activeEquipment.includes(item) ? theme.color.textOnAccent : theme.color.textPrimary }}>
                         {item}
                       </Text>
                     </Pressable>
@@ -344,6 +363,7 @@ export function ExerciseLibraryModal({
                   },
                 ]}
                 onPress={() => {
+                  Keyboard.dismiss();
                   if (selectedLoggingStyle !== "regular") {
                     if (chosenExercises?.find((ex) => ex.id === item.id)) {
                       setChosenExercises((prev) =>
@@ -434,8 +454,11 @@ export function ExerciseLibraryModal({
                   : "Select an exercise"
                 : `${chosenExercises?.length ?? 0} of 2 selected`}
             </Text>
+            {chosenExercises?.map(exercise => <TrackingCombinationPicker key={exercise.id} exercise={exercise} name={exercise.name}
+              selected={configuredUnits(exercise)} onChange={units => setTracking(previous => new Map(previous).set(exercise.id, units))} />)}
             <Pressable
               onPress={() => {
+                if (!isReadyToConfirm) return;
                 handleExerciseConfirm(chosenExercises ?? []);
                 setModalVisible(false);
               }}
@@ -445,7 +468,7 @@ export function ExerciseLibraryModal({
                 {
                   backgroundColor: isReadyToConfirm
                     ? theme.color.accent
-                    : theme.color.input,
+                    : theme.color.disabled,
                   height: theme.spacing.buttonHeight,
                 },
               ]}
@@ -453,8 +476,8 @@ export function ExerciseLibraryModal({
               <Text
                 style={{
                   color: isReadyToConfirm
-                    ? theme.color.textPrimary
-                    : theme.color.textSecondary,
+                    ? theme.color.textOnAccent
+                    : theme.color.textOnDisabled,
                 }}
               >
                 Confirm

@@ -4,6 +4,7 @@ import { useWorkoutExercisesFieldArray } from "@/hooks/useCreateWorkoutExercises
 import TestRenderer, { act } from "react-test-renderer";
 import { FormProvider, useForm } from "react-hook-form";
 import { Workout } from "@/types/interfaces/types";
+import { expectedRecoveryCommit } from "@/services/workoutRecovery";
 import { WorkoutSessionProvider, useWorkoutSession, WorkoutSessionContextType } from "../WorkoutSessionContext";
 import { DateTimePickerInput } from "@/features/create-workout/components/dateTimePicker";
 import { AddCircuitButton } from "@/features/create-workout/components/addCircuitModal/addCircuitButton";
@@ -56,6 +57,23 @@ it("opens a saved circuit clean without changing its date or inactive persisted 
   expect(session.isUpdateNeeded).toBe(false);
   expect(workoutService.updateWorkout).not.toHaveBeenCalled();
 });
+it("saves removal of the last set and reopens the exercise in its circuit without a set", async () => {
+  const original = fixture();
+  const tree = await mount(original);
+  act(() => tree.root.findByProps({accessibilityLabel: "Remove set 1"}).props.onPress());
+  const edited = api.getValues();
+  expect(edited.exercises).toEqual([{...original.exercises[0], sets: []}]);
+  expect(session.isUpdateNeeded).toBe(true);
+  jest.mocked(workoutService.updateWorkout).mockResolvedValue({success: true, data: edited});
+  await act(async () => { expect(await session.saveWorkout()).toEqual({success: true}); });
+  const changes = jest.mocked(workoutService.updateWorkout).mock.calls[0][2];
+  expect(changes.setIdsToDelete).toEqual(["set"]);
+  expect(changes.exerciseIdsToDelete).toEqual([]);
+  await mount(edited);
+  expect(api.getValues("exercises")).toEqual(edited.exercises);
+  expect(api.getValues("circuit_rounds")).toEqual(original.circuit_rounds);
+  expect(session.isUpdateNeeded).toBe(false);
+});
 it("tracks actual set edits, clears successful saves, and reopens clean", async () => {
   const original = fixture();
   const tree = await mount(original);
@@ -89,9 +107,9 @@ it("retains edits made while a successful save is in flight", async () => {
   let finish!: (result: any) => void;
   jest.mocked(workoutService.updateWorkout).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   let saving!: Promise<{ success: boolean }>;
-  act(() => { saving = session.saveWorkout(); });
+  await act(async () => { saving = session.saveWorkout(); });
   act(() => api.setValue("name", "Second edit"));
-  await act(async () => { finish({ success: true, data: submitted }); await saving; });
+  await act(async () => { finish({ success: true, data: expectedRecoveryCommit(fixture(), submitted) }); await saving; });
   expect(api.getValues("name")).toBe("Second edit");
   expect(session.isUpdateNeeded).toBe(true);
 });

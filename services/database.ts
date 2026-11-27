@@ -1,5 +1,6 @@
 import * as SQLite from "expo-sqlite";
 import { SCHEMA_STATEMENTS } from "@/services/schema";
+import { initializeWorkoutTemplateSchema } from "./workoutTemplateSchema";
 
 const DATABASE_NAME = "workout.db";
 
@@ -14,30 +15,39 @@ export const getDB = async (): Promise<SQLite.SQLiteDatabase> => {
       console.log("Opening database...");
 
       const instance = await SQLite.openDatabaseAsync(DATABASE_NAME);
+      try {
 
-      await instance.execAsync("PRAGMA journal_mode = WAL;");
-      await instance.execAsync("PRAGMA busy_timeout = 5000;");
+        await instance.execAsync("PRAGMA journal_mode = WAL;");
+        await instance.execAsync("PRAGMA busy_timeout = 5000;");
 
-      for (const statement of SCHEMA_STATEMENTS) {
-        await instance.execAsync(statement);
+        for (const statement of SCHEMA_STATEMENTS) {
+          await instance.execAsync(statement);
+        }
+
+        await instance.execAsync("PRAGMA foreign_keys = ON;");
+        await initializeWorkoutTemplateSchema(instance);
+
+        const result = await instance.getFirstAsync<{ foreign_keys: number }>(
+          "PRAGMA foreign_keys;",
+        );
+
+        if (result?.foreign_keys !== 1) {
+          console.warn("⚠️ Foreign keys are NOT enabled");
+        } else {
+          console.log("✅ Foreign keys enabled");
+        }
+
+        console.log("Database ready");
+        db = instance;
+        return db;
+      } catch (error) {
+        try { await instance.closeAsync(); } catch { /* Preserve the initialization failure. */ }
+        throw error;
       }
-
-      await instance.execAsync("PRAGMA foreign_keys = ON;");
-
-      const result = await instance.getFirstAsync<{ foreign_keys: number }>(
-        "PRAGMA foreign_keys;",
-      );
-
-      if (result?.foreign_keys !== 1) {
-        console.warn("⚠️ Foreign keys are NOT enabled");
-      } else {
-        console.log("✅ Foreign keys enabled");
-      }
-
-      console.log("Database ready");
-      db = instance;
-      return db;
-    })();
+    })().catch(error => {
+      dbPromise = null; // An additive migration failure must be retryable.
+      throw error;
+    });
   }
 
   return dbPromise;

@@ -1,13 +1,12 @@
 import { useColorTheme } from "@/context/colorThemeContext";
 import { Text, View } from "react-native";
 import { Checkbox } from "expo-checkbox";
-import { useState } from "react";
 import { CreateWorkoutForm } from "@/types/interfaces/types";
-import { useForm, Control, Controller, useFormContext } from "react-hook-form";
+import { Controller, useFormContext, useWatch } from "react-hook-form";
 
 export function CompleteWorkoutButton({}) {
-  const [value, setValue] = useState(false);
   const { control } = useFormContext<CreateWorkoutForm>();
+  const isCompleted = useWatch({ control, name: "is_completed" }) === 1;
   const { theme } = useColorTheme();
 
   return (
@@ -26,7 +25,6 @@ export function CompleteWorkoutButton({}) {
             style={{ borderColor: theme.color.border }}
             value={value === 1 ? true : false}
             onValueChange={(newValue) => {
-              setValue(newValue);
               onChange(newValue ? 1 : 0);
               console.log("Workout completed: ", newValue);
             }}
@@ -41,7 +39,7 @@ export function CompleteWorkoutButton({}) {
           fontWeight: "bold",
         }}
       >
-        {value ? "WORKOUT COMPLETED" : "Mark as Completed"}
+        {isCompleted ? "WORKOUT COMPLETED" : "Mark as Completed"}
       </Text>
     </View>
   );

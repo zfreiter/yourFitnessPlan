@@ -8,6 +8,7 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Keyboard,
 } from "react-native";
 import React, { useEffect, useState } from "react";
 import { useColorTheme } from "@/context/colorThemeContext";
@@ -27,6 +28,7 @@ import { CircuitExercisePicker } from "./circuitExercisePicker";
 import { ExerciseSetFields } from "./exerciseSetFields";
 import { AddCircuitButton } from "./addCircuitButton";
 import { Notes } from "./notes";
+import { closeModalOnBack } from "../../utils/modalBack";
 
 interface AddcircuitModalProps {
   control: Control<CreateCircuitForm>;
@@ -34,6 +36,7 @@ interface AddcircuitModalProps {
   getCircuitValues: UseFormGetValues<CreateCircuitForm>;
   appendExercise: UseFieldArrayAppend<CreateWorkoutForm, "exercises">;
   emptyCircuit?: CircuitRound;
+  addingToCircuit?: CircuitRound;
   onClosed?: () => void;
 }
 
@@ -43,6 +46,7 @@ export function AddCircuitModal({
   getCircuitValues,
   appendExercise,
   emptyCircuit,
+  addingToCircuit,
   onClosed,
 }: AddcircuitModalProps) {
   const [modalVisible, setModalVisible] = useState<boolean>(false);
@@ -59,14 +63,16 @@ export function AddCircuitModal({
   const workoutId = getValues("id");
 
   const [currentRound, setCurrentRound] = useState(1);
+  const targetCircuit = addingToCircuit ?? emptyCircuit;
 
   useEffect(() => {
-    if (!emptyCircuit) return;
-    reset({ rounds: emptyCircuit.round_number, restAfterRound: emptyCircuit.rest_after_round, notes: emptyCircuit.notes ?? "", exercises: [] });
+    if (!targetCircuit) return;
+    reset({ rounds: targetCircuit.round_number, restAfterRound: targetCircuit.rest_after_round, notes: targetCircuit.notes ?? "", exercises: [] });
     setModalVisible(true);
-  }, [emptyCircuit, reset]);
+  }, [targetCircuit, reset]);
 
   const closeModal = () => {
+    Keyboard.dismiss();
     reset();
     setModalVisible(false);
     onClosed?.();
@@ -76,7 +82,7 @@ export function AddCircuitModal({
     <View style={{ flex: 1, gap: 0 }}>
       <Pressable
         onPress={() => {
-          reset(emptyCircuit ? { rounds: emptyCircuit.round_number, restAfterRound: emptyCircuit.rest_after_round, notes: emptyCircuit.notes ?? "", exercises: [] } : undefined);
+          reset(targetCircuit ? { rounds: targetCircuit.round_number, restAfterRound: targetCircuit.rest_after_round, notes: targetCircuit.notes ?? "", exercises: [] } : undefined);
           setModalVisible(true);
         }}
         style={({ pressed }) => [
@@ -89,10 +95,10 @@ export function AddCircuitModal({
           },
         ]}
       >
-        <Text>+ Circuit</Text>
+        <Text style={{ color: theme.color.textOnAccent }}>+ Circuit</Text>
       </Pressable>
 
-      <Modal animationType="slide" transparent={true} visible={modalVisible} onRequestClose={closeModal}>
+      <Modal animationType="slide" transparent={true} visible={modalVisible} onRequestClose={() => closeModalOnBack(closeModal)}>
         <SafeAreaView
           style={{
             flex: 1,
@@ -128,7 +134,7 @@ export function AddCircuitModal({
                   paddingBottom: 40,
                 }}
               >
-                <CircuitSettings control={control} />
+                {!addingToCircuit && <CircuitSettings control={control} />}
 
                 <CircuitExercisePicker
                   append={append}
@@ -143,7 +149,7 @@ export function AddCircuitModal({
                   remove={remove}
                 />
 
-                <Notes control={control} />
+                {!addingToCircuit && <Notes control={control} />}
               </ScrollView>
 
               <AddCircuitButton
@@ -157,7 +163,8 @@ export function AddCircuitModal({
                 getValues={getCircuitValues}
                 workoutId={workoutId}
                 appendExercise={appendExercise}
-                circuitId={emptyCircuit?.id}
+                circuitId={targetCircuit?.id}
+                addingToCircuit={!!addingToCircuit}
               />
             </View>
           </KeyboardAvoidingView>

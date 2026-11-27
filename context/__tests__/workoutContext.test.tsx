@@ -126,6 +126,7 @@ it("keeps the committed-write barrier across session remounts and failed read-on
   jest.mocked(workoutService.updateWorkout).mockResolvedValue({success:true,data:null,reloadError:"Saved; reload failed"});
   await act(async()=>{await session.saveWorkout();});
   expect(api.pendingCommittedReloads).toEqual([stored.id]);
+  jest.mocked(workoutService.getWorkoutById).mockRejectedValueOnce(new Error("Read still unavailable during recovery"));
   await act(async()=>tree.update(<WorkoutProvider><Probe /><Session key="reopened" workout={stored} /></WorkoutProvider> as any));
   expect(form.getValues("exercises.0.id")).toBe("committed-child");
   jest.mocked(workoutService.getWorkoutById).mockRejectedValueOnce(new Error("Read still unavailable"));
@@ -362,10 +363,10 @@ it("uses the atomic workout update for legacy base-field and set saves", async (
   jest.mocked(workoutService.getWorkoutById).mockResolvedValue(stored);
   jest.mocked(workoutService.updateWorkout).mockResolvedValue({ success: false, error: "Rolled back" });
   await mount();
-  await act(async () => { expect((await api.saveWorkoutToDb("user", { name: "Committed" }, [], stored.id)).success).toBe(false); });
+  await act(async () => { expect((await api.saveWorkoutToDb("user", { name: "Committed" }, [], stored.id, stored)).success).toBe(false); });
   expect(api.workouts).toEqual([stored]);
   jest.mocked(workoutService.updateWorkout).mockResolvedValue({ success: true, data: saved });
-  await act(async () => { expect((await api.saveWorkoutToDb("user", { name: "Committed" }, [], stored.id)).success).toBe(true); });
+  await act(async () => { expect((await api.saveWorkoutToDb("user", { name: "Committed" }, [], stored.id, stored)).success).toBe(true); });
   expect(api.workouts).toEqual([saved]);
 });
 
@@ -402,6 +403,7 @@ it("prevents a late month-cache read from resurrecting a deleted workout", async
 
 it("ignores a previous session's completed save without resetting the current form", async () => {
   const stored = fixture();
+  jest.mocked(workoutService.getWorkoutById).mockResolvedValue(stored);
   jest.mocked(workoutService.getAllWorkouts).mockResolvedValue([stored]);
   const commit = deferred<any>();
   jest.mocked(workoutService.updateWorkout).mockReturnValue(commit.promise);

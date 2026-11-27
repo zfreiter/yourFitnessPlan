@@ -8,12 +8,13 @@ import { CardioCard } from "./cardioCard";
 import { SavedCardioCard } from "@/features/workout-session/components/savedCardioCard";
 
 interface CardioBuilderProps {
+  templateEditing?: boolean;
   isFinisher?: boolean;
   savedDisplay?: boolean;
   onAdd?: (entry: CardioEntry) => void;
 }
 
-export function CardioBuilder({ isFinisher, onAdd, savedDisplay = false }: CardioBuilderProps) {
+export function CardioBuilder({ isFinisher, onAdd, savedDisplay = false, templateEditing }: CardioBuilderProps) {
   const { theme } = useColorTheme();
 
   const { control, unregister } = useFormContext<CreateWorkoutForm>();
@@ -43,6 +44,7 @@ export function CardioBuilder({ isFinisher, onAdd, savedDisplay = false }: Cardi
         append={appendCardioEntry}
         remove={removeCardioEntry}
         cardioEntriesCount={cardioEntries.length}
+        templateEditing={templateEditing}
       />
 
       <View
@@ -56,15 +58,9 @@ export function CardioBuilder({ isFinisher, onAdd, savedDisplay = false }: Cardi
 
           if (!entry) return null;
 
-          const Card = savedDisplay ? SavedCardioCard : CardioCard;
-          return (
-            <Card
-              key={field.id}
-              entry={entry}
-              entryOrder={index}
-              onRemove={() => handleRemoveCardioEntry(index)}
-            />
-          );
+          const props = {entry, entryOrder: index, onRemove: () => handleRemoveCardioEntry(index)};
+          return savedDisplay ? <SavedCardioCard key={field.id} {...props} />
+            : <CardioCard key={field.id} {...props} templateEditing={templateEditing} />;
         })}
       </View>
     </View>
