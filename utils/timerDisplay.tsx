@@ -6,7 +6,7 @@ import { useColorTheme } from "@/context/colorThemeContext";
 import * as Haptics from "expo-haptics";
 
 export function TimerDisplay() {
-  const { remaining, running, start, stop } = useRestTimer();
+  const { remaining, running, start, cancel } = useRestTimer();
   const [duration, setDuration] = useState(60_000);
   const insets = useSafeAreaInsets();
   const { theme } = useColorTheme();
@@ -26,7 +26,7 @@ export function TimerDisplay() {
   const displayDuration = format(duration);
 
   const handleStart = () => {
-    if (running) stop();
+    if (running) void cancel();
     else start(duration);
   };
 

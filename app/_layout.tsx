@@ -19,6 +19,7 @@ import {
 import { MaxLiftProvider } from "@/context/maxLiftContext";
 import * as Font from "expo-font";
 import * as Notifications from "expo-notifications";
+import { restTimer } from "@/utils/restTimer";
 import { Oswald_700Bold } from "@expo-google-fonts/oswald";
 import { Inter_400Regular, Inter_700Bold } from "@expo-google-fonts/inter";
 import { Pacifico_400Regular } from "@expo-google-fonts/pacifico";
@@ -35,12 +36,15 @@ SplashScreen.preventAutoHideAsync();
 
 // ← NEW: controls how notifications appear when app is in the foreground
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
+  handleNotification: async notification => {
+    const present = await restTimer.shouldPresentNotification(notification.request);
+    return {
+      shouldPlaySound: present,
+      shouldSetBadge: false,
+      shouldShowBanner: present,
+      shouldShowList: present,
+    };
+  },
 });
 
 // ← NEW: Android requires a channel for sound/vibration to work reliably
