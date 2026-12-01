@@ -7,7 +7,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { FormProvider, useForm, useWatch } from "react-hook-form";
+import { FormProvider, useForm, useFormContext, useWatch } from "react-hook-form";
+import { useExerciseReorderScroll } from "@/hooks/useExerciseReorderScroll";
 import { useWorkoutLeaveGuard } from "@/hooks/useWorkoutLeaveGuard";
 
 import { Workout } from "@/types/interfaces/types";
@@ -41,6 +42,10 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
   const { isUpdateNeeded, saveError } = session;
   const { leaveError, modalProps } = useWorkoutLeaveGuard(workout.id, workout.user_id, session);
   const exercises = useWatch<Workout, "exercises">({ name: "exercises" });
+  const { getValues } = useFormContext<Workout>();
+  const reorderScroll = useExerciseReorderScroll((exercises ?? []).map(exercise => exercise.id));
+  const followMovedExercise = (id: string) => reorderScroll.followExercise(id,
+    (getValues("exercises") ?? []).map(exercise => exercise.id));
   const circuits = useWatch<Workout, "circuit_rounds">({ name: "circuit_rounds" });
   const hasEmptyCircuits = emptyCircuitMessages(exercises, circuits).length > 0;
   const workoutType = useWatch<Workout>({
@@ -61,6 +66,13 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
       >
         {leaveError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: theme.color.textPrimary }}>{saveError?.message ?? leaveError}</Text>}
         <ScrollView
+          ref={reorderScroll.scrollRef}
+          innerViewRef={reorderScroll.contentRef}
+          onLayout={reorderScroll.onViewportLayout}
+          onScroll={reorderScroll.onScroll}
+          onTouchStart={reorderScroll.cancelFollow}
+          onScrollBeginDrag={reorderScroll.cancelFollow}
+          scrollEventThrottle={16}
           style={{ flex: 1 }}
           contentContainerStyle={{
             gap: theme.spacing.lg,
@@ -103,12 +115,12 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
 
           {workoutType === "strength" && (
             <View style={{ gap: theme.spacing.lg }}>
-              <StrengthBuilder />
+              <StrengthBuilder onExerciseMoved={followMovedExercise} onExerciseLayout={reorderScroll.onExerciseLayout} />
               <CardioBuilder isFinisher savedDisplay />
             </View>
           )}
 
-          {workoutType === "circuit" && <CircuitBuilder />}
+          {workoutType === "circuit" && <CircuitBuilder onExerciseMoved={followMovedExercise} onExerciseLayout={reorderScroll.onExerciseLayout} />}
 
           {workoutType === "cardio" && <CardioBuilder savedDisplay />}
 

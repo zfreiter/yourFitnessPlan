@@ -1,5 +1,5 @@
 import { Alert, View, Text, TextInput, Pressable, StyleSheet } from "react-native";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { buildExerciseMovementBlocks, ExerciseMovementBlock } from "@/utils/exerciseOrdering";
@@ -13,6 +13,31 @@ import { ExerciseCard } from "./exerciseCard";
 import { assignCircuitColorSlots, circuitAccent, circuitColor } from "@/utils/circuitColors";
 import { AppButton } from "@/components/button";
 import type { ExerciseLayoutHandler } from "@/hooks/useExerciseReorderScroll";
+
+function GroupedCircuit({ id, anchorId, color, backgroundColor, onExerciseLayout, children }: {
+  id: string;
+  anchorId: string;
+  color: string;
+  backgroundColor: string;
+  onExerciseLayout?: ExerciseLayoutHandler;
+  children: ReactNode;
+}) {
+  const layoutRef = useRef<View | null>(null);
+  const registerLayoutRef = useCallback((node: View | null) => {
+    layoutRef.current = node;
+    onExerciseLayout?.(anchorId, node, "ref");
+  }, [anchorId, onExerciseLayout]);
+
+  // Block moves report the first exercise ID. Measure from the wrapper so
+  // aligning that ID also keeps the header and move controls in the viewport.
+  return <View ref={registerLayoutRef} collapsable={onExerciseLayout ? false : undefined}
+    onLayout={onExerciseLayout ? () => {
+      if (layoutRef.current) onExerciseLayout(anchorId, layoutRef.current, "layout");
+    } : undefined}
+    testID={`circuit-group-${id}`} style={[styles.circuitGroup, {borderColor: color, backgroundColor}]}>
+    {children}
+  </View>;
+}
 
 export function CircuitBuilder({ renderAddExercise, onExerciseMoved, onExerciseLayout, templateEditing, trackingCatalog, groupedPresentation = templateEditing }: {
   templateEditing?: boolean;
@@ -113,7 +138,7 @@ export function CircuitBuilder({ renderAddExercise, onExerciseMoved, onExerciseL
       );
     });
 
-  const renderExercise = (index: number, controls?: ReactNode, header?: ReactNode, accent?: string) => {
+  const renderExercise = (index: number, controls?: ReactNode, header?: ReactNode, accent?: string, useGroupBounds = false) => {
     const exercise = watchedExercises?.[index];
     const field = workoutExercises[index];
     if (!exercise || !field) return null;
@@ -129,7 +154,7 @@ export function CircuitBuilder({ renderAddExercise, onExerciseMoved, onExerciseL
         </Pressable>;
       }) : undefined;
     return <ExerciseCard key={field.id} exercise={exercise} exerciseOrder={index}
-      onExerciseLayout={onExerciseLayout} templateEditing={templateEditing}
+      onExerciseLayout={useGroupBounds ? undefined : onExerciseLayout} templateEditing={templateEditing}
       catalogExercise={trackingCatalog?.get(exercise.exercise_id)}
       onDelete={() => (templateEditing ? removeTemplateExercise : removeExercise)(index)}
       movementControls={controls ?? memberControls} groupHeader={header} circuitAccentColor={accent} />;
@@ -197,14 +222,18 @@ export function CircuitBuilder({ renderAddExercise, onExerciseMoved, onExerciseL
             const header = circuitHeader(block.id, circuitLabel, color, movementControls(blockIndex, circuitLabel, true));
             if (!groupedPresentation) return renderExercise(index, undefined, header);
             const circuit = watchedCircuits?.find(round => round.id === block.id);
-            return <View key={`circuit:${block.id}`} testID={`circuit-group-${block.id}`} style={[styles.circuitGroup, {borderColor: color, backgroundColor: theme.color.surface}]}>
+            // Template editing also moves individual members. Keep its
+            // existing per-exercise measurement targets.
+            const blockLayout = templateEditing ? undefined : onExerciseLayout;
+            return <GroupedCircuit key={`circuit:${block.id}`} id={block.id} anchorId={exercise.id}
+              color={color} backgroundColor={theme.color.surface} onExerciseLayout={blockLayout}>
               {header}
               {templateEditing && circuit && <>
                 <TemplateCircuitSettings circuit={circuit} label={circuitLabel} />
                 <CircuitAddExerciseButton label={circuitLabel} color={color} onAdd={() => setAddingToCircuit(circuit)} />
               </>}
-              {block.exercises.map((_, offset) => renderExercise(index + offset, undefined, undefined, color))}
-            </View>;
+              {block.exercises.map((_, offset) => renderExercise(index + offset, undefined, undefined, color, !!blockLayout && offset === 0))}
+            </GroupedCircuit>;
           }
           return renderExercise(index, strengthLabel && blockIndex !== undefined ? movementControls(blockIndex, strengthLabel, false) : undefined);
         })}
