@@ -88,36 +88,4 @@ export const debugSchema = async () => {
   console.log("exercise_sets FKs:", JSON.stringify(fkCheck2, null, 2));
 };
 
-export const resetDatabase = async () => {
-  const db = await getDB();
-
-  await db.execAsync(`
-    DROP TABLE IF EXISTS exercise_sets;
-    DROP TABLE IF EXISTS workout_exercises;
-    DROP TABLE IF EXISTS workouts;
-    DROP TABLE IF EXISTS exercise_unit_combinations;
-    DROP TABLE IF EXISTS exercise_valid_units;
-    DROP TABLE IF EXISTS exercise_equipment;
-    DROP TABLE IF EXISTS exercise_muscles;
-    DROP TABLE IF EXISTS exercise_types;
-    DROP TABLE IF EXISTS exercises;
-    DROP TABLE IF EXISTS training_max_history;
-    DROP TABLE IF EXISTS weight_history;
-    DROP TABLE IF EXISTS sync_queue;
-    DROP TABLE IF EXISTS user_preferences;
-    DROP TABLE IF EXISTS profiles;
-  `);
-
-  console.log("All tables dropped");
-
-  await db.withTransactionAsync(async () => {
-    for (const statement of SCHEMA_STATEMENTS) {
-      await db!.execAsync(statement);
-    }
-  });
-
-  await db.execAsync("PRAGMA foreign_keys = ON;");
-  console.log("Database reset complete");
-};
-
 const CURRENT_SCHEMA_VERSION = 1;

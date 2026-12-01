@@ -15,7 +15,6 @@ import { useEffect, useState } from "react";
 import ActiveWorkoutSession from "@/features/workout-session/components/activeWorkoutSession";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/authContext";
-import { useRestTimer } from "@/hooks/useRestTimer";
 import { TimerDisplay } from "@/utils/timerDisplay";
 import { Workout } from "@/types/interfaces/types";
 
