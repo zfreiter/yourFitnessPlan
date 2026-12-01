@@ -180,11 +180,11 @@ export function AutoFillSetField({
             { backgroundColor: theme.color.accent },
           ]}
         >
-          <Ionicons name="flash" size={14} color={theme.color.textPrimary} />
+          <Ionicons name="flash" size={14} color={theme.color.textOnAccent} />
           <Text
             style={[
               styles.generateButtonText,
-              { color: theme.color.textPrimary },
+              { color: theme.color.textOnAccent },
             ]}
           >
             {generated ? "Regenerate" : "Generate Sets"}

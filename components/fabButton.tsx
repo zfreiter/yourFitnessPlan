@@ -29,7 +29,7 @@ export default function FabButton({ today }: FabButtonProps) {
           { backgroundColor: theme.color.accentStrong },
         ])}
       >
-        <Text style={styles.text}>+</Text>
+        <Text style={[styles.text, { color: theme.color.textOnAccent }]}>+</Text>
       </Pressable>
     </Link>
   );
@@ -43,7 +43,6 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: "#00cc44",
     justifyContent: "center",
     alignItems: "center",
     shadowColor: "#000",
@@ -53,7 +52,6 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   text: {
-    color: "white",
     fontSize: 32,
     lineHeight: 32,
   },

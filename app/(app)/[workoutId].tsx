@@ -90,19 +90,19 @@ export default function WorkoutDetails() {
         onRequestClose={() => setMenuVisible(false)}
       >
         <Pressable style={styles.overlay} onPress={() => setMenuVisible(false)}>
-          <View style={styles.menu}>
+          <View style={[styles.menu, { backgroundColor: theme.color.surface }]}>
             <Pressable
               style={({ pressed }) => [
                 styles.menuItem,
-                { backgroundColor: pressed ? "#fff0f0" : "#fff" },
+                { backgroundColor: pressed ? theme.color.surface2 : theme.color.surface },
               ]}
               onPress={() => {
                 setMenuVisible(false);
                 setConfirmVisible(true);
               }}
             >
-              <Ionicons name="trash-outline" size={20} color="red" />
-              <Text style={[styles.menuText, { color: "red" }]}>
+              <Ionicons name="trash-outline" size={20} color={theme.color.textDanger} />
+              <Text style={[styles.menuText, { color: theme.color.textDanger }]}>
                 Delete Workout
               </Text>
             </Pressable>
@@ -121,28 +121,30 @@ export default function WorkoutDetails() {
           style={styles.overlay}
           onPress={() => setConfirmVisible(false)}
         >
-          <View style={styles.confirmMenu}>
+          <View style={[styles.confirmMenu, { backgroundColor: theme.color.surface }]}>
             <Text
-              style={[styles.confirmTitle, { fontFamily: theme.fonts.heading }]}
+              style={[styles.confirmTitle, { fontFamily: theme.fonts.heading, color: theme.color.textPrimary }]}
             >
               Delete Workout?
             </Text>
-            <Text style={styles.confirmSubtitle}>This cannot be undone.</Text>
+            <Text style={[styles.confirmSubtitle, { color: theme.color.textSecondary }]}>This cannot be undone.</Text>
             <View style={styles.confirmActions}>
               <Pressable
                 style={({ pressed }) => [
                   styles.confirmButton,
                   styles.cancelButton,
+                  { backgroundColor: theme.color.surface2 },
                   { opacity: pressed ? 0.7 : 1 },
                 ]}
                 onPress={() => setConfirmVisible(false)}
               >
-                <Text style={styles.cancelText}>Cancel</Text>
+                <Text style={[styles.cancelText, { color: theme.color.textPrimary }]}>Cancel</Text>
               </Pressable>
               <Pressable
                 style={({ pressed }) => [
                   styles.confirmButton,
                   styles.deleteButton,
+                  { backgroundColor: theme.color.danger },
                   { opacity: pressed ? 0.7 : 1 },
                 ]}
                 onPress={() => {
@@ -150,8 +152,8 @@ export default function WorkoutDetails() {
                   handleDelete();
                 }}
               >
-                <Ionicons name="trash-outline" size={16} color="#fff" />
-                <Text style={styles.deleteText}>Delete</Text>
+                <Ionicons name="trash-outline" size={16} color={theme.color.textOnDanger} />
+                <Text style={[styles.deleteText, { color: theme.color.textOnDanger }]}>Delete</Text>
               </Pressable>
             </View>
           </View>
@@ -186,7 +188,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
   },
   menu: {
-    backgroundColor: "#fff",
     borderRadius: 12,
     marginTop: 110,
     marginRight: 12,
@@ -209,7 +210,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   confirmMenu: {
-    backgroundColor: "#fff",
     borderRadius: 16,
     marginTop: 110,
     marginRight: 12,
@@ -228,7 +228,6 @@ const styles = StyleSheet.create({
   },
   confirmSubtitle: {
     fontSize: 13,
-    color: "#888",
     marginBottom: 16,
   },
   confirmActions: {
@@ -245,19 +244,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   cancelButton: {
-    backgroundColor: "#f0f0f0",
   },
   deleteButton: {
-    backgroundColor: "red",
   },
   cancelText: {
     fontSize: 14,
-    color: "#333",
     fontWeight: "500",
   },
   deleteText: {
     fontSize: 14,
-    color: "#fff",
     fontWeight: "600",
   },
 });

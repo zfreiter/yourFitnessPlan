@@ -121,7 +121,7 @@ const CustomModal = ({
                         styles.closeButtonText,
                         {
                           fontFamily: theme.fonts.body,
-                          color: theme.color.textPrimary,
+                          color: theme.color.textOnAccent,
                         },
                       ]}
                     >

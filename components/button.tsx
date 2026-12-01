@@ -40,7 +40,8 @@ export function AppButton({
         pressed && styles.pressed,
         {
           height: theme.spacing.buttonHeight,
-          backgroundColor: disabled ? theme.color.disabled : theme.color.accent,
+          backgroundColor: disabled ? theme.color.disabled
+            : pressed ? theme.color.accentStrong : theme.color.accent,
           borderColor: theme.color.border,
         },
         leadingIcon != null && styles.withIcon,
@@ -72,7 +73,6 @@ const styles = StyleSheet.create({
     marginVertical: 6,
   },
   pressed: {
-    opacity: 0.7,
     transform: [{ scale: 0.97 }],
   },
   withIcon: { flexDirection: "row", gap: 8 },
