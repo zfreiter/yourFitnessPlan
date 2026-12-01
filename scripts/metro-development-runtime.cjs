@@ -21,16 +21,41 @@ async function connect(url) {
     socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
   }) };
 }
-module.exports = async function runDevelopmentExpression(expression, resultGlobal) {
-  const targets = await (await fetch("http://127.0.0.1:8081/json/list", { signal: AbortSignal.timeout(5000) })).json();
+module.exports = async function runDevelopmentExpression(expression, resultGlobal, disposableTarget) {
+  const origin = disposableTarget?.origin ?? "http://127.0.0.1:8081";
+  const response = await fetch(`${origin}/json/list`, { signal: AbortSignal.timeout(5000), redirect: "error" });
+  if (!response.ok) throw new Error(`Metro inspector list failed: HTTP ${response.status}`);
+  const targets = await response.json();
   let runtime;
-  for (const target of targets.filter(target => /com\.anonymous\.yourFitnessPlan/.test(target.title))) {
+  const candidates = disposableTarget
+    ? [require("./disposable-workout-verification-target.cjs").selectRuntime(targets, disposableTarget)]
+    : targets.filter(target => /com\.anonymous\.yourFitnessPlan/.test(target.title));
+  for (const target of candidates) {
     const candidate = await connect(target.webSocketDebuggerUrl);
     try { if (await candidate.evaluate("typeof __r") === "function") { runtime = candidate; break; } } catch {}
     candidate.close();
   }
   if (!runtime) throw new Error("No active Android development runtime found");
   try {
+    if (disposableTarget) {
+      const scriptURL = await runtime.evaluate(`(function () {
+        const modules = Array.from(__r.getModules());
+        function load(name) {
+          const entry = modules.find(item => item[1].verboseName === name);
+          return entry && __r(entry[0]);
+        }
+        const native = load("node_modules/react-native/index.js");
+        const source = load("node_modules/react-native/Libraries/NativeModules/specs/NativeSourceCode.js")?.default;
+        const flags = load("services/workoutTemplateUploadFlag.ts");
+        if (native?.Platform?.OS !== "android" || !flags ||
+            flags.isWorkoutTemplateUploadEnabled() || flags.isWorkoutTemplateDownloadEnabled()) return null;
+        return source?.getConstants().scriptURL ?? native.NativeModules?.SourceCode?.scriptURL;
+      })()`);
+      if (typeof scriptURL !== "string" || new URL(scriptURL).origin !== origin) {
+        throw new Error("Android runtime bundle is outside the dedicated Metro server");
+      }
+      require("./disposable-workout-verification-target.cjs").verifyDevice(disposableTarget);
+    }
     const compiled = ts.transpileModule(expression, { compilerOptions: { target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, downlevelIteration: true } }).outputText;
     await runtime.evaluate(`(function(){${compiled}})()`);
     for (let attempt = 0; attempt < 120; attempt++) {
