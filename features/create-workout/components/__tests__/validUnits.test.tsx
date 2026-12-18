@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, Text, TextInput } from "react-native";
+import { Pressable, ScrollView, Text, TextInput } from "react-native";
 import TestRenderer, { act } from "react-test-renderer";
 import { FormProvider, useFieldArray, useForm } from "react-hook-form";
 import type { UseFieldArrayReplace } from "react-hook-form";
@@ -9,7 +9,7 @@ import { SetCardEditor } from "../setCardEditor";
 import { ExerciseCard } from "../exerciseCard";
 import { ManualSetField } from "../addExerciseModal/manualSetField";
 import { NestedExerciseSetArray } from "../addExerciseModal/nestedExerciseSetArray";
-import { AutoFillSetField } from "../addExerciseModal/autoFillSetField";
+import { SetBuilder } from "../addExerciseModal/setBuilder";
 import { AddExerciseButton } from "../addExerciseModal/addExerciseButton";
 import { ExerciseLibraryModal } from "../addExerciseModal/exerciseLibraryModal";
 import { CircuitExercisePicker } from "../addCircuitModal/circuitExercisePicker";
@@ -85,6 +85,11 @@ function mountAdd(exercises: WorkoutExercise[], content: (methods: AddMethods, f
   return { tree, get api() { return api; } };
 }
 
+function mountAutoFill(exercises: WorkoutExercise[], style: "regular" | "superset" | "compound_set" = "regular") {
+  return mountAdd(exercises, (methods, fields) =>
+    <SetBuilder control={methods.control} exerciseFields={fields} selectedLoggingStyle={style} entryMethodSelector="auto_fill" />);
+}
+
 describe("valid-unit component contracts", () => {
   it("preserves weight text while sending numeric values to paired manual sets before blur", () => {
     const {tree, api} = mountAdd(["a", "b"].map(id => workoutExercise(id, ["reps", "weight"])),
@@ -145,10 +150,16 @@ describe("valid-unit component contracts", () => {
     expect(api.getValues("exercises.0.sets.0")).toMatchObject({reps: 8, weight: 137.25});
   });
 
-  it.each([[135.75, 138.25, 140.75], [22.25, 11.125, 0]])("preserves auto-fill endpoints from %s", (start, middle, end) => {
-    const {tree, api} = mountAdd([workoutExercise("row", ["reps", "weight"])], (_, fields) =>
-      <AutoFillSetField exerciseFields={fields} entryMethodSelector="auto_fill" />);
+  it("lets the auto-fill button handle taps while the keyboard is open", () => {
+    const {tree} = mountAutoFill([workoutExercise("row", ["reps", "weight"])]);
+    const scroll = tree.root.find(node => Object.is(node.type, ScrollView));
+    expect(scroll.props.keyboardShouldPersistTaps).toBe("handled");
+  });
+
+  it.each([[135.75, 138.25, 140.75], [22.25, 11.125, 0]])("uses the latest values from %s on one press without blur", (start, middle, end) => {
+    const {tree, api} = mountAutoFill([workoutExercise("row", ["reps", "weight"])]);
     act(() => inputs(tree)[2].props.onChangeText(String(start)));
+    act(() => inputs(tree)[3].props.onChangeText("140.7"));
     act(() => inputs(tree)[3].props.onChangeText(String(end)));
     press(tree, "Generate Sets");
     expect(api.getValues("exercises.0.sets").map(set => set.weight)).toEqual([start, middle, end]);
@@ -156,6 +167,33 @@ describe("valid-unit component contracts", () => {
     expect(inputs(tree)[5].props.value).toBe("22.");
     act(() => inputs(tree)[5].props.onChangeText("22.5"));
     expect(api.getValues("exercises.0.sets.0.weight")).toBe(22.5);
+  });
+
+  it.each(["superset", "compound_set"] as const)("replaces aligned %s sets with an empty ending weight", style => {
+    const exercises = ["first", "second"].map(id => ({
+      ...workoutExercise(id, ["reps", "weight"]), group_type: style, group_id: "pair",
+    }));
+    const {tree, api} = mountAutoFill(exercises, style);
+    const expectPair = (count: number, weight: number) => {
+      const pair = api.getValues("exercises");
+      expect(pair.map(ex => ex.id)).toEqual(["first", "second"]);
+      for (const exercise of pair) {
+        expect(exercise.sets).toHaveLength(count);
+        exercise.sets.forEach((set, index) => {
+          expect(set).toMatchObject({workout_exercise_id: exercise.id, set_order: index + 1, reps: 10, weight});
+        });
+      }
+      expect(new Set(pair.flatMap(ex => ex.sets.map(set => set.id))).size).toBe(count * 2);
+    };
+    act(() => inputs(tree)[2].props.onChangeText("22.5"));
+    press(tree, "Generate Sets");
+    expectPair(3, 22.5);
+    act(() => inputs(tree)[2].props.onChangeText("22.75"));
+    press(tree, "Regenerate");
+    expectPair(3, 22.75);
+    act(() => inputs(tree)[0].props.onChangeText("5"));
+    press(tree, "Regenerate");
+    expectPair(5, 22.75);
   });
 
   it("displays zero only for weight while keeping all four creator values numeric", () => {
@@ -278,8 +316,7 @@ describe("valid-unit component contracts", () => {
   });
 
   it("auto-fills supported members with distinct IDs and correct parent ownership", () => {
-    const { tree, api } = mountAdd([workoutExercise("first", ["reps", "weight"]), workoutExercise("second", ["time"])], (_, fields) =>
-      <AutoFillSetField exerciseFields={fields} entryMethodSelector="auto_fill" />);
+    const { tree, api } = mountAutoFill([workoutExercise("first", ["reps", "weight"]), workoutExercise("second", ["time"])], "superset");
     press(tree, "Generate Sets");
     const [first, second] = api.getValues("exercises");
     expect(first.sets[0].reps).toBe(10);

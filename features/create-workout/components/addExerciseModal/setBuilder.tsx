@@ -64,6 +64,7 @@ export function SetBuilder({
   } else {
     return (
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         style={{
           padding: theme.spacing.screenPadding,
           paddingBottom: 0,
