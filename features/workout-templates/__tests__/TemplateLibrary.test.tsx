@@ -931,7 +931,11 @@ it("keeps editor values and rejects a stale revision until the user chooses to d
 it("protects content-only edits on Back and rejects malformed content before persistence", async () => {
   const row = fixture();
   await edit(row);
-  const setInput = () => tree.root.findAllByType("TextInput" as any).find(node => node.props.accessibilityLabel === "Set 1 reps")!;
+  const reps = () => tree.root.findAllByType("TextInput" as any).find(node => node.props.accessibilityLabel === "Set 1 reps")!;
+  await act(async () => reps().props.onChangeText("-2"));
+  expect(reps().props.value).toBe("8");
+  // Time still allows malformed input through to template-level validation.
+  const setInput = () => tree.root.findAllByType("TextInput" as any).find(node => node.props.accessibilityLabel === "Set 1 time")!;
   await act(async () => setInput().props.onChangeText("-2"));
   await back();
   expect(text()).toContain("Unsaved Changes");

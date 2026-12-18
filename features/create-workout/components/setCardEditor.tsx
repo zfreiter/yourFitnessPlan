@@ -1,7 +1,8 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import { CreateWorkoutForm, ExerciseSet, ValidUnit } from "@/types/interfaces/types";
 import { useColorTheme } from "@/context/colorThemeContext";
 import { Control, Controller, useController, useFormContext } from "react-hook-form";
-import { Text, View, StyleSheet, TextInput, Pressable } from "react-native";
+import { Text, View, StyleSheet, Pressable } from "react-native";
 import React from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { nextSetType, SetTypeCycleButton } from "./setTypeCycleButton";
@@ -79,7 +80,7 @@ export function SetCardEditor({
               }
               render={({ field: { onChange, value } }) => {
                 return (
-                  <TextInput
+                  <MetricInput unit={unit}
                     accessibilityLabel={templateEditing ? `Set ${setOrder + 1} ${unit}` : undefined}
                     style={[
                       styles.input,

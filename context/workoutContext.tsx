@@ -350,6 +350,8 @@ export function WorkoutProvider({ children }: PropsWithChildren) {
     field: string,
     text: string,
   ) {
+    const value = field === "weight" ? Number(text.replace(",", ".")) : parseInt(text) || 0;
+    if (!Number.isFinite(value) || (field === "reps" && !/^\d*$/.test(text))) return;
     setWorkouts((prevWorkouts: Workout[]) =>
       prevWorkouts.map((workout: Workout) => {
         if (workout.id !== workoutId) return workout;
@@ -360,7 +362,7 @@ export function WorkoutProvider({ children }: PropsWithChildren) {
             return {
               ...ex,
               sets: ex.sets.map((s) =>
-                s.id === setId ? { ...s, [field]: parseInt(text) || 0 } : s,
+                s.id === setId ? { ...s, [field]: value } : s,
               ),
             };
           }),

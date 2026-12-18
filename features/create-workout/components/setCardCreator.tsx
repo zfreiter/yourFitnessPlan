@@ -1,4 +1,5 @@
-import { View, Text, Pressable, StyleSheet, TextInput } from "react-native";
+import { MetricInput } from "@/components/ui/metricInput";
+import { View, Text, Pressable, StyleSheet } from "react-native";
 import { useColorTheme } from "@/context/colorThemeContext";
 import { useController, useFormContext } from "react-hook-form";
 import { AddExerciseForm, ValidUnit } from "@/types/interfaces/types";
@@ -98,7 +99,7 @@ export const SetCardCreator = ({
               >
                 {UNIT_LABELS[unit] ?? unit.toUpperCase()}
               </Text>
-              <TextInput
+              <MetricInput unit={unit}
                 style={[
                   styles.valueInput,
                   {
@@ -110,7 +111,7 @@ export const SetCardCreator = ({
                 keyboardType={UNIT_KEYBOARD[unit] ?? "decimal-pad"}
                 placeholder="-"
                 placeholderTextColor={theme.color.textSecondary}
-                value={value ? value.toString() : ""}
+                value={unit === "weight" ? (value?.toString() ?? "") : value ? value.toString() : ""}
                 onChangeText={(val) =>
                   setValue(
                     `exercises.${exerciseIndex}.sets.${setIndex}.${fieldKey}`,

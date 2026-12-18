@@ -1,10 +1,11 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import { AddExerciseForm, ValidUnit } from "@/types/interfaces/types";
 import {
   FieldArrayWithId,
   useFieldArray,
   useFormContext,
 } from "react-hook-form";
-import { Text, View, Pressable, StyleSheet, TextInput } from "react-native";
+import { Text, View, Pressable, StyleSheet } from "react-native";
 import { useColorTheme } from "@/context/colorThemeContext";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
@@ -62,16 +63,16 @@ export function AutoFillSetField({
 
   const generateSets = () => {
     const exercises = getValues("exercises");
-    const n = Math.max(1, parseInt(totalSets) || 1);
-    const r = parseInt(reps) || 0;
-    const start = parseFloat(startWeight) || 0;
-    const end = parseFloat(endWeight) || start;
+    const n = Math.max(1, Number(totalSets) || 1);
+    const r = Number(reps) || 0;
+    const start = Number(startWeight);
+    const end = endWeight === "" ? start : Number(endWeight);
 
     const sets = Array.from({ length: n }, (_, i) => {
+      // Preserve endpoints and limit floating-point noise in generated steps.
       const weight =
-        n === 1
-          ? start
-          : Math.round((start + ((end - start) / (n - 1)) * i) * 2) / 2;
+        i === 0 ? start : i === n - 1 ? end
+          : Number((start + (end - start) * (i / (n - 1))).toFixed(6));
       return {
         id: Crypto.randomUUID(),
         workout_exercise_id: exercises[0].id,
@@ -137,13 +138,13 @@ export function AutoFillSetField({
             label="SETS"
             value={totalSets}
             onChange={setTotalSets}
-            keyboardType="numeric"
+            unit="reps"
           />
           <ConfigInput
             label="REPS"
             value={reps}
             onChange={setReps}
-            keyboardType="numeric"
+            unit="reps"
           />
         </View>
 
@@ -153,7 +154,7 @@ export function AutoFillSetField({
               label="START (lbs)"
               value={startWeight}
               onChange={setStartWeight}
-              keyboardType="decimal-pad"
+              unit="weight"
               placeholder="e.g. 60"
             />
             <View style={styles.arrowContainer}>
@@ -167,7 +168,7 @@ export function AutoFillSetField({
               label="END (lbs)"
               value={endWeight}
               onChange={setEndWeight}
-              keyboardType="decimal-pad"
+              unit="weight"
               placeholder="e.g. 100"
             />
           </View>
@@ -285,7 +286,7 @@ function EditableSetRow({
           >
             REPS
           </Text>
-          <TextInput
+          <MetricInput unit="reps"
             style={[
               styles.input,
               {
@@ -313,7 +314,7 @@ function EditableSetRow({
           >
             WEIGHT (lbs)
           </Text>
-          <TextInput
+          <MetricInput unit="weight"
             style={[
               styles.input,
               {
@@ -325,7 +326,7 @@ function EditableSetRow({
             keyboardType="decimal-pad"
             placeholder="-"
             placeholderTextColor={theme.color.textSecondary}
-            value={weight ? weight.toString() : ""}
+            value={weight?.toString() ?? ""}
             onChangeText={(val) =>
               setValue(
                 `exercises.${exerciseIndex}.sets.${setIndex}.weight`,
@@ -381,13 +382,13 @@ function ConfigInput({
   label,
   value,
   onChange,
-  keyboardType,
+  unit,
   placeholder,
 }: {
   label: string;
   value: string;
   onChange: (val: string) => void;
-  keyboardType: "numeric" | "decimal-pad";
+  unit: "weight" | "reps";
   placeholder?: string;
 }) {
   const { theme } = useColorTheme();
@@ -397,7 +398,7 @@ function ConfigInput({
       <Text style={[styles.inputLabel, { color: theme.color.textSecondary }]}>
         {label}
       </Text>
-      <TextInput
+      <MetricInput unit={unit}
         style={[
           styles.input,
           {
@@ -406,7 +407,6 @@ function ConfigInput({
             color: theme.color.textPrimary,
           },
         ]}
-        keyboardType={keyboardType}
         placeholder={placeholder ?? "-"}
         placeholderTextColor={theme.color.textSecondary}
         value={value}

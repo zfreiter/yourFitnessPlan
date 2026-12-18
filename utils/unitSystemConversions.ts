@@ -29,9 +29,6 @@ export function formatWeight(
   value: number,
   unitSystem: "us" | "metric",
 ): string {
-  if (unitSystem === "us") {
-    return `${value.toFixed(1)} lbs`;
-  } else {
-    return `${value.toFixed(1)} kg`;
-  }
+  const display = Number.isInteger(value) ? value.toFixed(1) : String(value);
+  return `${display} ${unitSystem === "us" ? "lbs" : "kg"}`;
 }

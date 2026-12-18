@@ -1,8 +1,8 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
-  TextInput,
   Pressable,
   ScrollView,
   Platform,
@@ -63,7 +63,7 @@ export default function TrainingStatsForm() {
   const { userPreferences } = useUserPreference();
   const { exerciseMaxes, isMaxLiftLoading, insertMaxLifts } = useMaxLift();
   const { theme } = useColorTheme();
-  const { convertUnitWeight, convertToMetricWeight, convertToUSWeight } =
+  const { convertToMetricWeight, convertToUSWeight } =
     useUnits();
 
   const {
@@ -99,16 +99,16 @@ export default function TrainingStatsForm() {
 
   const onSubmit = async (data: TrainingStatsForm) => {
     const processedData = {
-      squat_1rm: data.squat_1rm ? parseFloat(data.squat_1rm) : null,
+      squat_1rm: data.squat_1rm ? convertToMetricWeight(Number(data.squat_1rm)) : null,
       bench_press_1rm: data.bench_press_1rm
-        ? parseFloat(data.bench_press_1rm)
+        ? convertToMetricWeight(Number(data.bench_press_1rm))
         : null,
-      deadlift_1rm: data.deadlift_1rm ? parseFloat(data.deadlift_1rm) : null,
+      deadlift_1rm: data.deadlift_1rm ? convertToMetricWeight(Number(data.deadlift_1rm)) : null,
       overhead_press_1rm: data.overhead_press_1rm
-        ? parseFloat(data.overhead_press_1rm)
+        ? convertToMetricWeight(Number(data.overhead_press_1rm))
         : null,
       power_clean_1rm: data.power_clean_1rm
-        ? parseFloat(data.power_clean_1rm)
+        ? convertToMetricWeight(Number(data.power_clean_1rm))
         : null,
       squat_tested_date: data.squat_tested_date,
       bench_press_tested_date: data.bench_press_tested_date,
@@ -156,7 +156,9 @@ export default function TrainingStatsForm() {
     for (const [key, value] of Object.entries(exerciseMaxes)) {
       setValue(
         key as keyof TrainingStatsForm,
-        value.one_rep_max.toString() ?? null,
+        userPreferences?.unit_system === "us"
+          ? String(Number(convertToUSWeight(value.one_rep_max).toPrecision(15)))
+          : String(value.one_rep_max),
 
         { shouldDirty: false, shouldValidate: false, shouldTouch: false },
       );
@@ -166,7 +168,7 @@ export default function TrainingStatsForm() {
         { shouldDirty: false, shouldValidate: false, shouldTouch: false },
       );
     }
-  }, [isMaxLiftLoading, exerciseMaxes, setValue]);
+  }, [isMaxLiftLoading, exerciseMaxes, setValue, userPreferences?.unit_system]);
 
   return (
     <View
@@ -207,18 +209,11 @@ export default function TrainingStatsForm() {
                 name={lift.name as keyof TrainingStatsForm}
                 control={control}
                 render={({ field: { onChange, onBlur, value } }) => (
-                  <TextInput
+                  <MetricInput unit="weight"
                     placeholder={`${lift.label} (${userPreferences?.unit_system === "us" ? "lbs" : "kg"})...`}
-                    value={
-                      convertToUSWeight(parseInt(value || "0"))
-                        .toFixed(2)
-                        ?.toString() || ""
-                    }
+                    value={value ?? ""}
                     placeholderTextColor={theme.color.placeholderColor}
-                    onChangeText={(text) => {
-                      if (text === "" || /^\d*\.?\d{0,2}$/.test(text))
-                        onChange(text);
-                    }}
+                    onChangeText={onChange}
                     onFocus={() => setFocusedField(lift.name)}
                     onBlur={() => {
                       setFocusedField(null);
@@ -365,7 +360,7 @@ export default function TrainingStatsForm() {
           >
             REPS
           </Text>
-          <TextInput
+          <MetricInput unit="reps"
             placeholder="Reps..."
             value={reps > 0 ? reps.toString() : ""}
             placeholderTextColor={theme.color.placeholderColor}
@@ -393,9 +388,9 @@ export default function TrainingStatsForm() {
           >
             WEIGHT
           </Text>
-          <TextInput
+          <MetricInput unit="weight"
             placeholder="Weight..."
-            value={weight > 0 ? weight.toString() : ""}
+            value={weight.toString()}
             placeholderTextColor={theme.color.placeholderColor}
             onChangeText={(v) => setWeight(v === "" ? 0 : Number(v))}
             onFocus={() => setFocusedField("weight")}

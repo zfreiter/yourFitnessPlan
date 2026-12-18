@@ -38,6 +38,7 @@ it.each(["strength", "cardio", "circuit", "open"] as const)("reconciles a real S
   submitted.scheduled_datetime = "2036-05-06 12:35";
   submitted.is_completed = 1; submitted.completed_at = "2036-05-06T13:35:00.000Z";
   submitted.exercises[0].sets[0].reps = 22;
+  submitted.exercises[0].sets[0].weight = 135.75;
   submitted.exercises[0].sets[0].is_warmup = 0; submitted.exercises[0].sets[0].is_max = 1;
   submitted.exercises.push({id: "inserted", workout_id: "workout", exercise_id: "catalog", exercise_name: "New exercise", exercise_order: submitted.exercises.length,
     validUnits: ["reps"], group_type: "circuit", group_id: "inserted-round", circuit_id: "inserted-round", round_number: 2,
@@ -57,6 +58,7 @@ it.each(["strength", "cardio", "circuit", "open"] as const)("reconciles a real S
   const restarted = new WorkoutRecoveryStore(storage).acquire("user", "workout")!;
   const recovered = reconcileRecovery((await restarted.load())!, result.data!);
   expect(recovered).toEqual({values: result.data, cleared: true});
+  expect(recovered?.values.exercises[0].sets[0].weight).toBe(135.75);
   expect(await db.getAllAsync("SELECT * FROM sync_queue ORDER BY id")).toEqual(queueBefore);
   expect(remote).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
 });

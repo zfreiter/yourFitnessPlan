@@ -640,6 +640,25 @@ it("creates every circuit row and queue entry atomically, preserves the date, an
   expect((await workoutService.updateWorkout("user", "workout", buildWorkoutChanges(edited, dated), edited)).success).toBe(true);
   expect((await workoutService.getWorkoutById("user", "workout"))?.scheduled_datetime).toBe("2031-05-06T15:45");
 });
+it("persists decimal edits locally and round-trips them through the sync mappings", async () => {
+  await local.db.runAsync("INSERT INTO exercise_unit_combinations (exercise_id,unit_combination) VALUES ('catalog','reps||weight')");
+  const workout = fixture();
+  workout.exercises[0].validUnits = ["reps", "weight"];
+  workout.exercises[0].sets[0].weight = 102.5;
+  expect((await workoutService.insertWorkout(workout, "user")).success).toBe(true);
+  const saved = (await workoutService.getWorkoutById("user", workout.id))!;
+  expect(saved.exercises[0].sets[0].weight).toBe(102.5);
+  const edited = {...saved, exercises: [{...saved.exercises[0], sets: [{...saved.exercises[0].sets[0], weight: 135.75}]}]};
+  expect((await workoutService.updateWorkout("user", workout.id, buildWorkoutChanges(saved, edited), saved)).success).toBe(true);
+  const server = remote();
+  expect((await syncService.pushToSupabase("user", server.client)).success).toBe(true);
+  expect(server.tables.exercise_sets.set).toMatchObject({reps: 12, weight: 135.75});
+  await connect();
+  await syncService.pullFromSupabase(server.client, "user");
+  const pulled = await workoutService.getWorkoutById("user", workout.id);
+  expect(pulled?.exercises[0].sets[0]).toMatchObject({reps: 12, weight: 135.75});
+});
+
 it("pushes and pulls every relationship and the scheduled date", async () => {
   await save(); const server = remote();
   expect(await syncService.pushToSupabase("user", server.client)).toEqual({ success: true });

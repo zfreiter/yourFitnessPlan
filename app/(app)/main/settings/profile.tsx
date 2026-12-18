@@ -1,7 +1,7 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import {
   View,
   Text,
-  TextInput,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
@@ -151,7 +151,7 @@ export default function Profile() {
               name={field.name as keyof ProfileUpdate}
               control={control}
               render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
+                <MetricInput unit={field.name === "current_weight" ? "weight" : field.name}
                   placeholder={field.placeholder}
                   placeholderTextColor={theme.color.placeholderColor}
                   value={value?.toString() || ""}
@@ -163,7 +163,8 @@ export default function Profile() {
                     onBlur();
                   }}
                   onChangeText={(text) => {
-                    if ((field as any).float)
+                    if (field.name === "current_weight") onChange(text ? Number(text) : null);
+                    else if ((field as any).float)
                       onChange(text ? parseFloat(text) : 0);
                     else if ((field as any).numeric)
                       onChange(text ? parseInt(text) : null);

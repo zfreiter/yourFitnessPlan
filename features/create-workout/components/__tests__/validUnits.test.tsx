@@ -13,6 +13,8 @@ import { AutoFillSetField } from "../addExerciseModal/autoFillSetField";
 import { AddExerciseButton } from "../addExerciseModal/addExerciseButton";
 import { ExerciseLibraryModal } from "../addExerciseModal/exerciseLibraryModal";
 import { CircuitExercisePicker } from "../addCircuitModal/circuitExercisePicker";
+import { ExerciseSetFields } from "../addCircuitModal/exerciseSetFields";
+import type { CreateCircuitForm } from "@/types/interfaces/types";
 
 jest.mock("react-native", () => {
   const React = jest.requireActual<typeof import("react")>("react");
@@ -84,6 +86,88 @@ function mountAdd(exercises: WorkoutExercise[], content: (methods: AddMethods, f
 }
 
 describe("valid-unit component contracts", () => {
+  it("preserves weight text while sending numeric values to paired manual sets before blur", () => {
+    const {tree, api} = mountAdd(["a", "b"].map(id => workoutExercise(id, ["reps", "weight"])),
+      (methods, fields) => <ManualSetField control={methods.control} exerciseFields={fields} />);
+    press(tree, "Add Set");
+    const change = (index: number, text: string) => act(() => inputs(tree)[index].props.onChangeText(text));
+    expect(inputs(tree)[1].props.keyboardType).toBe("decimal-pad");
+    expect(inputs(tree)[0].props.keyboardType).toBe("number-pad");
+    change(0, "10");
+    change(0, "10.5");
+    change(3, "135.75");
+    for (const text of ["2", "22", "22.", "22.5", "22.50", "22.", "22", "", ".", ".5", "0", "0,5"]) {
+      change(1, text);
+      expect(inputs(tree)[1].props.value).toBe(text);
+      expect(api.getValues("exercises.0.sets.0.weight")).toBe(
+        text === "" || text === "." ? undefined : Number(text.replace(",", ".")));
+    }
+    for (const invalid of ["1.2.3", "1e3", "NaN", "-1", "1,2.3", "9".repeat(400)]) change(1, invalid);
+    expect(api.getValues("exercises.0.sets.0")).toMatchObject({reps: 10, weight: 0.5});
+    expect(api.getValues("exercises.1.sets.0.weight")).toBe(135.75);
+    act(() => inputs(tree)[1].props.onBlur());
+    expect(inputs(tree)[1].props.value).toBe("0.5");
+    change(1, "22.");
+    act(() => api.setValue("exercises.0.sets.0.weight", 102.5));
+    expect(inputs(tree)[1].props.value).toBe("102.5");
+  });
+
+  it("retains circuit weight drafts and rejects fractional reps", () => {
+    let api!: ReturnType<typeof useForm<CreateCircuitForm>>;
+    function Harness() {
+      api = useForm<CreateCircuitForm>({defaultValues: {exercises: [workoutExercise("row", ["reps", "weight"])]}});
+      const {fields, remove} = useFieldArray({control: api.control, name: "exercises"});
+      return <ExerciseSetFields control={api.control} exerciseFields={fields} remove={remove} />;
+    }
+    const tree = mount(<Harness />);
+    press(tree, "Add Set");
+    act(() => inputs(tree)[0].props.onChangeText("8.5"));
+    act(() => inputs(tree)[1].props.onChangeText("102."));
+    expect(inputs(tree)[1].props.value).toBe("102.");
+    act(() => inputs(tree)[1].props.onChangeText("102.5"));
+    expect(api.getValues("exercises.0.sets.0")).toMatchObject({reps: 0, weight: 102.5});
+  });
+
+  it.each([null, "circuit"] as const)("edits existing decimal weights in the shared %s editor", group_type => {
+    const exercise = {...workoutExercise("row", ["reps", "weight"]), group_type};
+    exercise.sets = [{id: "set", workout_exercise_id: "row", set_order: 1, is_max: 0, is_warmup: 0, reps: 8, weight: 135.75}];
+    let api!: ReturnType<typeof useForm<CreateWorkoutForm>>;
+    function Harness() {
+      api = useForm<CreateWorkoutForm>({defaultValues: {exercises: [exercise]}});
+      return <FormProvider {...api}><ExerciseCard exercise={exercise} exerciseOrder={0} /></FormProvider>;
+    }
+    const tree = mount(<Harness />);
+    expect(inputs(tree)[1].props.value).toBe("135.75");
+    act(() => inputs(tree)[0].props.onChangeText("2.5"));
+    act(() => inputs(tree)[1].props.onChangeText("137."));
+    expect(inputs(tree)[1].props.value).toBe("137.");
+    act(() => inputs(tree)[1].props.onChangeText("137.25"));
+    expect(api.getValues("exercises.0.sets.0")).toMatchObject({reps: 8, weight: 137.25});
+  });
+
+  it.each([[135.75, 138.25, 140.75], [22.25, 11.125, 0]])("preserves auto-fill endpoints from %s", (start, middle, end) => {
+    const {tree, api} = mountAdd([workoutExercise("row", ["reps", "weight"])], (_, fields) =>
+      <AutoFillSetField exerciseFields={fields} entryMethodSelector="auto_fill" />);
+    act(() => inputs(tree)[2].props.onChangeText(String(start)));
+    act(() => inputs(tree)[3].props.onChangeText(String(end)));
+    press(tree, "Generate Sets");
+    expect(api.getValues("exercises.0.sets").map(set => set.weight)).toEqual([start, middle, end]);
+    act(() => inputs(tree)[5].props.onChangeText("22."));
+    expect(inputs(tree)[5].props.value).toBe("22.");
+    act(() => inputs(tree)[5].props.onChangeText("22.5"));
+    expect(api.getValues("exercises.0.sets.0.weight")).toBe(22.5);
+  });
+
+  it("displays zero only for weight while keeping all four creator values numeric", () => {
+    const exercise = workoutExercise("first", metrics);
+    const zeros = { reps: 0, weight: 0, time: 0, distance: 0 };
+    exercise.sets = [{ id: "set", workout_exercise_id: exercise.id, is_warmup: 0, is_max: 0, set_order: 1, ...zeros }];
+    const { tree, api } = mountAdd([exercise], () =>
+      <SetCardCreator exerciseIndex={0} setIndex={0} validUnits={metrics} />);
+    expect(inputs(tree).map(input => input.props.value)).toEqual(["", "0", "", ""]);
+    expect(api.getValues("exercises.0.sets.0")).toMatchObject(zeros);
+  });
+
   it.each(cases)("renders only supported creator inputs: $label", ({ units }) => {
     const exercise = workoutExercise("first", units);
     exercise.sets = [{ id: "set", workout_exercise_id: exercise.id, is_warmup: 0, is_max: 0, set_order: 1 }];

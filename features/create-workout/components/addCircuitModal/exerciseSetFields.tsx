@@ -1,3 +1,4 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import { CreateCircuitForm } from "@/types/interfaces/types";
 import {
   Control,
@@ -8,7 +9,7 @@ import {
   useWatch,
 } from "react-hook-form";
 import { randomUUID } from "expo-crypto";
-import { View, Pressable, Text, TextInput, StyleSheet } from "react-native";
+import { View, Pressable, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useColorTheme } from "@/context/colorThemeContext";
 import React, { useState } from "react";
@@ -107,7 +108,7 @@ export function SetCircuitInputs({
                     {FIELD_LABELS[unit]}
                   </Text>
 
-                  <TextInput
+                  <MetricInput unit={unit}
                     value={value?.toString() ?? ""}
                     onFocus={() => setInputFieldFocused(unit)}
                     onBlur={() => {

@@ -1,3 +1,4 @@
+import { MetricInput } from "@/components/ui/metricInput";
 import {
   KeyboardAvoidingView,
   ScrollView,
@@ -509,7 +510,7 @@ export default function Index() {
                   name="weight"
                   rules={{}}
                   render={({ field: { onChange, onBlur, value } }) => (
-                    <TextInput
+                    <MetricInput unit="weight"
                       placeholder="Weight..."
                       placeholderTextColor={theme.color.placeholderColor}
                       onFocus={() => setIsWeightFocused(true)}
@@ -519,9 +520,7 @@ export default function Index() {
                         setIsWeightFocused(false);
                       }}
                       onChangeText={(val) => onChange(Number(val))}
-                      value={value === 0 ? "" : value.toString()}
-                      inputMode="numeric"
-                      keyboardType="numeric"
+                      value={value.toString()}
                     />
                   )}
                 />

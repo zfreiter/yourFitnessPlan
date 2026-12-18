@@ -96,7 +96,7 @@ it.each(["strength", "cardio", "circuit"] as const)("copies unsaved %s content a
     form.setValue("name", "Unsaved workout name");
     if (type !== "cardio") {
       form.setValue("exercises.0.sets.0.reps", 17);
-      form.setValue("exercises.0.sets.0.weight", 52);
+      form.setValue("exercises.0.sets.0.weight", 52.75);
     }
     if (type === "circuit") form.setValue("circuit_rounds.0.rest_after_round", 95);
     form.setValue("cardio_entries.0.intervals.0.work_duration", 64);
@@ -121,7 +121,7 @@ it.each(["strength", "cardio", "circuit"] as const)("copies unsaved %s content a
   if (type !== "cardio") {
     const [first, second] = input.content.exercises;
     expect(first).toMatchObject({exercise_id: "catalog", validUnits: values.exercises[0].validUnits,
-      exercise_order: 0, sets: [{set_order: 1, reps: 17, weight: 52}]});
+      exercise_order: 0, sets: [{set_order: 1, reps: 17, weight: 52.75}]});
     expect(second).toMatchObject({exercise_order: 1, group_key: first.group_key});
     if (type === "circuit") {
       expect(input.content.circuit_rounds).toEqual([expect.objectContaining({key: first.circuit_key, round_number: 3, rest_after_round: 95})]);
