@@ -1,148 +1,99 @@
-import * as SQLite from "expo-sqlite";
-import { syncService } from "@/services/syncService";
-import type { UserPreferences, UserPreferencesUpdate } from "@/types/interfaces/types";
+import type { SQLiteDatabase } from "expo-sqlite";
+import type { UserPreferencesUpdate } from "@/types/interfaces/types";
 import { getDB } from "./database";
+import { withLocalTransaction } from "./localTransaction";
+import { normalizePreferences, preferenceFields, preferencePatch, sqliteValue } from "./preferenceValues";
+import { syncService } from "./syncService";
 
-interface UserPreferenceServiceInterface {
-  /**
-   * Returns the preferences stored locally (SQLite) or `null` if not found.
-   * Errors are logged and result in a `null` return value so callers can
-   * continue with a fallback strategy (eg. fetching from Supabase).
-   */
-  getUserPreferences: (userId: string) => Promise<UserPreferences | null>;
-
-  cacheUserPreferences: (data: UserPreferences) => Promise<boolean>;
-  /**
-   * Applies the given update to the local database and also enqueues the
-   * change for syncing.  No value is returned; errors are logged so callers
-   * can ignore the result.
-   */
-  updateUserPreferences: (
-    preferences: UserPreferencesUpdate,
-  ) => Promise<boolean>;
+async function read(db: SQLiteDatabase, owner: string) {
+  const row = await db.getFirstAsync<Record<string, unknown>>(
+    "SELECT * FROM user_preferences WHERE user_id = ?", [owner],
+  );
+  return row ? normalizePreferences(owner, row) : null;
 }
 
-export const userPreferenceService: UserPreferenceServiceInterface = {
-  getUserPreferences: async (
-    userId: string,
-  ): Promise<UserPreferences | null> => {
-    const db = await getDB();
-    try {
-      // look up the record in local sqlite; might return null
-      const userPreferences: UserPreferences | null =
-        await db.getFirstAsync<UserPreferences>(
-          `SELECT * FROM user_preferences WHERE user_id = ?`,
-          [userId],
-        );
+async function persisted(db: SQLiteDatabase, owner: string) {
+  const saved = await read(db, owner);
+  if (!saved) throw new Error("Missing local preferences");
+  return saved;
+}
 
-      return userPreferences;
-    } catch (error) {
-      console.log("Error in userPreferenceService get user preference ", error);
-      return null;
-    }
+export const userPreferenceService = {
+  async getUserPreferences(owner: string) {
+    return read(await getDB(), owner);
   },
 
-  cacheUserPreferences: async (data: UserPreferences): Promise<boolean> => {
-    const db = await getDB();
-    try {
+  async cacheUserPreferences(
+    owner: string,
+    remote: Record<string, unknown> | null,
+    isCurrent: () => boolean,
+  ) {
+    const initial = normalizePreferences(owner, remote ?? { user_id: owner });
+    return withLocalTransaction(async db => {
+      if (!isCurrent()) throw new Error("Expired preference session");
+      const existing = await read(db, owner);
+      if (existing) return existing;
+      if (!await db.getFirstAsync("SELECT id FROM profiles WHERE id = ?", [owner])) {
+        throw new Error("Missing local profile");
+      }
+
+      // Older saves could enqueue an update even when no local row existed.
+      const pending = await db.getAllAsync<{ data: string }>(
+        `SELECT data FROM sync_queue WHERE user_id = ? AND record_id = ?
+         AND table_name = 'user_preferences' AND operation = 'update'
+         AND synced = 0 ORDER BY id`, [owner, owner],
+      );
+      for (const item of pending) {
+        const payload = JSON.parse(item.data);
+        if (payload.user_id !== owner) throw new Error("Pending preference owner mismatch");
+        for (const key of preferenceFields) {
+          if (payload[key] != null) Object.assign(initial, { [key]: payload[key] });
+        }
+      }
+      const record = normalizePreferences(owner, { ...initial });
+      const columns = ["user_id", ...preferenceFields, "created_at", "updated_at"];
+      await db.runAsync(
+        `INSERT INTO user_preferences (${columns.join(", ")})
+         VALUES (${columns.map(() => "?").join(", ")})
+         ON CONFLICT(user_id) DO NOTHING`,
+        [owner, ...preferenceFields.map(key => sqliteValue(record[key])), record.created_at, record.updated_at],
+      );
+      const saved = await persisted(db, owner);
+      if (!isCurrent()) throw new Error("Expired preference session");
+      return saved;
+    });
+  },
+
+  async updateUserPreferences(
+    owner: string,
+    input: UserPreferencesUpdate,
+    isCurrent: () => boolean,
+  ) {
+    const patch = preferencePatch(owner, input);
+    return withLocalTransaction(async db => {
+      if (!isCurrent()) throw new Error("Expired preference session");
+      const current = await persisted(db, owner);
+      const changed = preferenceFields.filter(key =>
+        patch[key] !== undefined && patch[key] !== current[key],
+      );
+      if (!changed.length) return current;
+      const updated = new Date().toISOString();
       const result = await db.runAsync(
-        `INSERT OR REPLACE INTO user_preferences 
-    (user_id, theme, unit_system, set_progression_style, rm_formula, weight_rounding, 
-     allow_analytics, default_workout_visibility, allow_friend_requests, who_can_send_workouts, 
-     notifications_enabled, email_product_updates, email_tips, created_at, updated_at) 
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          data.user_id,
-          data.theme,
-          data.unit_system,
-          data.set_progression_style,
-          data.rm_formula,
-          data.weight_rounding,
-          data.allow_analytics ? 1 : 0,
-          data.default_workout_visibility,
-          data.allow_friend_requests ? 1 : 0,
-          data.who_can_send_workouts,
-          data.notifications_enabled ? 1 : 0,
-          data.email_product_updates ? 1 : 0,
-          data.email_tips ? 1 : 0,
-          data.created_at,
-          data.updated_at,
-        ],
+        `UPDATE user_preferences SET ${changed.map(key => key + " = ?").join(", ")},
+         updated_at = ? WHERE user_id = ?`,
+        [...changed.map(key => sqliteValue(patch[key]!)), updated, owner],
       );
-
-      return result.changes === 1;
-    } catch {
-      return false;
-    }
-  },
-
-  updateUserPreferences: async (
-    preferences: UserPreferencesUpdate,
-  ): Promise<boolean> => {
-    const db = await getDB();
-    try {
-      // update sqlite
-      const response = await db.runAsync(
-        `UPDATE user_preferences 
-   SET theme = ?,unit_system = ?, set_progression_style = ?, rm_formula = ?, 
-       weight_rounding = ?, allow_analytics = ?, default_workout_visibility = ?, allow_friend_requests = ?, 
-       who_can_send_workouts = ?, notifications_enabled = ?, email_product_updates = ?, email_tips = ?, 
-       updated_at = ?
-   WHERE user_id = ?`,
-        [
-          preferences.theme ?? null,
-          preferences.unit_system ?? null,
-          preferences.set_progression_style ?? null,
-          preferences.rm_formula ?? null,
-          preferences.weight_rounding ?? null,
-          preferences.allow_analytics != null
-            ? preferences.allow_analytics
-              ? 1
-              : 0
-            : null,
-          preferences.default_workout_visibility ?? null,
-          preferences.allow_friend_requests != null
-            ? preferences.allow_friend_requests
-              ? 1
-              : 0
-            : null,
-          preferences.who_can_send_workouts ?? null,
-          preferences.notifications_enabled != null
-            ? preferences.notifications_enabled
-              ? 1
-              : 0
-            : null,
-          preferences.email_product_updates != null
-            ? preferences.email_product_updates
-              ? 1
-              : 0
-            : null,
-          preferences.email_tips != null
-            ? preferences.email_tips
-              ? 1
-              : 0
-            : null,
-          new Date().toISOString(),
-          preferences.user_id,
-        ],
-      );
-
-      // add to sync
-      await syncService.addToSyncQueue(
-        preferences.user_id,
-        "user_preferences",
-        preferences.user_id,
-        "update",
-        preferences,
-      );
-
-      return true;
-    } catch (error) {
-      console.log(
-        "Error in userPreferenceService update user preference ",
-        error,
-      );
-      return false;
-    }
+      if (result.changes !== 1) throw new Error("Preference update affected no row");
+      const saved = await persisted(db, owner);
+      await syncService.addToSyncQueueInTransaction(db, owner, "user_preferences", owner, "update", {
+        user_id: owner,
+        ...Object.fromEntries(changed.map(key => [key, saved[key]])),
+      });
+      // The shared queue helper returns void. Detect a silently ignored insert.
+      const queued = await db.getFirstAsync<{ count: number }>("SELECT changes() AS count", []);
+      if (queued?.count !== 1) throw new Error("Preference queue insert failed");
+      if (!isCurrent()) throw new Error("Expired preference session");
+      return saved;
+    });
   },
 };

@@ -16,6 +16,7 @@ import { useForm, Controller } from "react-hook-form";
 import Toast from "react-native-toast-message";
 import { useFocusEffect } from "expo-router";
 import { useUserPreference } from "@/context/userPreferenceContext";
+import { preferenceDefaults, preferenceFields } from "@/services/preferenceValues";
 import { tokens } from "@/utils/colorTheme";
 
 export default function Preferences() {
@@ -24,7 +25,7 @@ export default function Preferences() {
   const { user } = useAuth();
   const { userPreferences, updateUserPreferences } = useUserPreference();
   const [tempTheme, setTempTheme] = useState<"light" | "dark">(
-    userPreferences?.theme ?? "light",
+    userPreferences?.theme ?? preferenceDefaults.theme,
   );
 
   const [isSaving, setIsSaving] = useState(false);
@@ -36,25 +37,13 @@ export default function Preferences() {
     handleSubmit,
     watch,
     reset,
-    formState: { isDirty },
+    formState: { isDirty, dirtyFields },
   } = useForm<UserPreferencesUpdate>({
     defaultValues: {
       user_id: user?.id || "",
-      theme: userPreferences?.theme || "light",
-      unit_system: userPreferences?.unit_system || "us",
-      set_progression_style:
-        userPreferences?.set_progression_style || "straight",
-      rm_formula: userPreferences?.rm_formula || "epley",
-      weight_rounding: userPreferences?.weight_rounding || "2.5",
-      allow_analytics: userPreferences?.allow_analytics ?? true,
-      default_workout_visibility:
-        userPreferences?.default_workout_visibility || "private",
-      allow_friend_requests: userPreferences?.allow_friend_requests ?? true,
-      who_can_send_workouts:
-        userPreferences?.who_can_send_workouts || "everyone",
-      notifications_enabled: userPreferences?.notifications_enabled ?? true,
-      email_product_updates: userPreferences?.email_product_updates ?? false,
-      email_tips: userPreferences?.email_tips ?? false,
+      ...Object.fromEntries(
+        preferenceFields.map(key => [key, userPreferences?.[key] ?? preferenceDefaults[key]]),
+      ),
     },
   });
 
@@ -154,9 +143,13 @@ export default function Preferences() {
     setIsSaving(true);
 
     try {
-      const response = await updateUserPreferences(data);
-      console.log("response and theme ", response, data?.theme);
-      if (response) {
+      const response = await updateUserPreferences({
+        user_id: data.user_id,
+        ...Object.fromEntries(
+          preferenceFields.filter(key => dirtyFields[key]).map(key => [key, data[key]]),
+        ),
+      });
+      if (response === "saved") {
         reset(data);
         Toast.show({
           type: "success",
@@ -164,16 +157,16 @@ export default function Preferences() {
           text2: "Preferences updated.",
           position: "top",
         });
-        console.log("response and theme ", response, data?.theme);
-        if (data?.theme) {
-          console.log("new theme for toggletheme ", data?.theme);
-          updateThemePreference(data?.theme);
+        if (dirtyFields.theme && data.theme) {
+          updateThemePreference(data.theme);
         }
       } else {
         Toast.show({
           type: "error",
           text1: "Error",
-          text2: "Failed to save preferences.",
+          text2: response === "committed-unpublished"
+            ? "Saved locally, but the screen could not be updated."
+            : "Failed to save preferences.",
           position: "top",
         });
       }
@@ -217,7 +210,7 @@ export default function Preferences() {
         name={name}
         render={({ field: { onChange, value } }) => (
           <Switch
-            value={value as boolean}
+            value={value === true}
             onValueChange={onChange}
             trackColor={{
               false: "#767577",
