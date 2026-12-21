@@ -22,7 +22,7 @@ interface ProfileServiceInterface {
   getProfile: (userId: string) => Promise<ProfileInterface | null>;
   fetchAndCacheProfile: (userId: string) => Promise<ProfileInterface | null>;
   /**
-   * Inserts or replaces the profile in the local SQLite cache.
+   * Inserts or updates the profile in place to preserve dependent rows.
    */
   cacheProfile: (data: ProfileInterface) => Promise<boolean>;
 
@@ -87,9 +87,18 @@ export const profileService: ProfileServiceInterface = {
     const db = await getDB();
     try {
       const result = await db.runAsync(
-        `INSERT OR REPLACE INTO profiles 
+        `INSERT INTO profiles
         (id, full_name, username, avatar_url, age, current_weight, current_height, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          full_name = excluded.full_name,
+          username = excluded.username,
+          avatar_url = excluded.avatar_url,
+          age = excluded.age,
+          current_weight = excluded.current_weight,
+          current_height = excluded.current_height,
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at`,
         [
           data.id,
           data.full_name,

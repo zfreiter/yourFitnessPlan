@@ -5,6 +5,10 @@ import { UserPreferenceProvider, useUserPreference } from "@/context/userPrefere
 import { getDB } from "../database";
 import { WORKOUT_TEMPLATE_SCHEMA_STATEMENTS } from "../workoutTemplateSchema";
 import { SCHEMA_STATEMENTS } from "../schema";
+import { withLocalTransaction } from "../localTransaction";
+import { queueOwnedDeletion } from "../ownedDeletion";
+import { registerLocalCreation, claimUpload } from "../uploadLifecycle";
+import { syncService } from "../syncService";
 import { profileService } from "../profileService";
 import { preferenceDefaults } from "../preferenceValues";
 import { userPreferenceService as service } from "../userPreferenceService";
@@ -14,7 +18,7 @@ const mockRemote = jest.fn();
 jest.mock("@/context/authContext", () => ({ useAuth: () => mockAuth }));
 jest.mock("@/context/SyncContext", () => ({ useSync: () => ({ isProfileSet: true }) }));
 jest.mock("@/lib/supabaseClient", () => ({
-  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mockRemote }) }) }) },
+  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mockRemote, single: mockRemote }) }) }) },
 }));
 jest.mock("@react-native-community/netinfo", () => ({}));
 jest.mock("../database", () => ({ getDB: jest.fn() }));
@@ -52,7 +56,10 @@ beforeEach(() => {
   const db: any = {
     getFirstAsync: async (sql: string, args: any[]) => sqlite.prepare(sql).get(...args) ?? null,
     getAllAsync: async (sql: string, args: any[]) => sqlite.prepare(sql).all(...args),
-    runAsync: async (sql: string, args: any[]) => sqlite.prepare(sql).run(...args),
+    runAsync: async (sql: string, args: any[]) => {
+      const result = sqlite.prepare(sql).run(...args);
+      return { changes: result.changes, lastInsertRowId: result.lastInsertRowid };
+    },
     withExclusiveTransactionAsync: async (task: any) => {
       sqlite.exec("BEGIN");
       try { await task(db); sqlite.exec("COMMIT"); }
@@ -189,27 +196,141 @@ it("discards a delayed remote response after switching accounts", async () => {
   expect(await service.getUserPreferences("a")).toBeNull();
 });
 
-it("characterizes destructive profile REPLACE cascades with foreign keys enabled", async () => {
-  WORKOUT_TEMPLATE_SCHEMA_STATEMENTS.forEach(sql => sqlite.exec(sql));
-  await cache(remote);
-  sqlite.exec(`
-    INSERT INTO training_max_history VALUES ('m','a','Squat',100,NULL,NULL);
-    INSERT INTO weight_history VALUES ('h','a',150,'2026-01-01',NULL);
-    INSERT INTO workouts(id,user_id,name,scheduled_datetime) VALUES ('w','a','Test','2026-01-01');
-    INSERT INTO workout_exercises(id,workout_id,exercise_name) VALUES ('e','w','Squat');
-    INSERT INTO exercise_sets(id,workout_exercise_id) VALUES ('s','e');
-    INSERT INTO circuit_rounds(id,workout_id,round_number) VALUES ('r','w',1);
-    INSERT INTO cardio_entries(id,workout_id) VALUES ('c','w');
-    INSERT INTO cardio_intervals(id,cardio_entry_id) VALUES ('i','c');
-  `);
-  const counts = () => ["user_preferences","training_max_history","weight_history","workouts",
-    "workout_exercises","exercise_sets","circuit_rounds","cardio_entries","cardio_intervals"]
-    .map(table => sqlite.prepare("SELECT COUNT(*) AS n FROM " + table).get().n);
-  expect(counts()).toEqual(Array(9).fill(1));
-  expect(await profileService.cacheProfile({
-    id: "a", full_name: "Updated", created_at: "2020", updated_at: "2021",
-  } as any)).toBe(true);
-  expect(counts()).toEqual(Array(9).fill(0));
+describe("profile cache", () => {
+  const profile = {
+    id: "a", full_name: "Alex Updated", username: "alex", avatar_url: "avatar.jpg",
+    age: 33, current_weight: 72.25, current_height: 172,
+    created_at: "2024-01-01T12:00:00Z", updated_at: "2026-04-02T10:00:00Z",
+  };
+  const tables = [
+    "user_preferences", "training_max_history", "weight_history", "workouts",
+    "workout_exercises", "exercise_sets", "circuit_rounds", "cardio_entries", "cardio_intervals",
+  ];
+  const rows = (table: string) => sqlite.prepare("SELECT * FROM " + table + " ORDER BY rowid").all();
+  const parent = (id = "a") => sqlite.prepare("SELECT rowid, * FROM profiles WHERE id=?").get(id);
+  function snapshot() {
+    expect(sqlite.prepare("PRAGMA foreign_keys").get().foreign_keys).toBe(1);
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    return Object.fromEntries([...tables, "exercises", "sync_queue", "sync_upload_lifecycle", "app_meta"]
+      .map(table => [table, rows(table)]));
+  }
+
+  beforeEach(() => {
+    WORKOUT_TEMPLATE_SCHEMA_STATEMENTS.forEach(sql => sqlite.exec(sql));
+    sqlite.exec(`
+      UPDATE profiles SET full_name='Original', email='a@example.org', gender='other' WHERE id='a';
+      INSERT INTO exercises(id,name) VALUES ('squat','Squat'),('press','Press');
+    `);
+  });
+
+  async function seed(id: "a" | "b") {
+    await service.cacheUserPreferences(id, { ...remote, user_id: id }, current);
+    await service.updateUserPreferences(id, { user_id: id, email_tips: false }, current);
+    sqlite.exec(`
+      INSERT INTO training_max_history VALUES ('${id}-max','${id}','Squat',135.75,'2026-03-20','2026-03-20');
+      INSERT INTO weight_history VALUES ('${id}-weight','${id}',72.25,'2026-03-20','Morning');
+      INSERT INTO workouts(id,user_id,name,type,scheduled_datetime,is_completed,completed_at) VALUES
+        ('${id}-lift','${id}','Offline lift','strength','2026-04-01T12:00:00-07:00',0,NULL),
+        ('${id}-gym','${id}','Edited circuit','circuit','2026-04-02T10:00:00Z',1,'2026-04-02T11:00:00Z'),
+        ('${id}-run','${id}','Intervals','cardio','2026-04-03T13:00:00Z',0,NULL),
+        ('${id}-old','${id}','Deleted','strength','2026-01-01',0,NULL);
+      INSERT INTO circuit_rounds VALUES ('${id}-round','${id}-gym',1,45,'Round one');
+      INSERT INTO workout_exercises(id,workout_id,exercise_id,exercise_name,exercise_order,circuit_id,group_type,round_number) VALUES
+        ('${id}-press','${id}-lift','press','Press',2,NULL,NULL,NULL),
+        ('${id}-squat','${id}-lift','squat','Squat',1,NULL,NULL,NULL),
+        ('${id}-station','${id}-gym','press','Press',1,'${id}-round','circuit',1);
+      INSERT INTO exercise_sets(id,workout_exercise_id,reps,weight,set_order) VALUES
+        ('${id}-one','${id}-squat',8,135.75,1),('${id}-two','${id}-squat',6,138.25,2),
+        ('${id}-three','${id}-press',5,102.5,1),('${id}-four','${id}-station',12,22.5,1);
+      INSERT INTO cardio_entries(id,workout_id,activity,mode,duration,distance)
+        VALUES ('${id}-entry','${id}-run','run','intervals',600,1.25);
+      INSERT INTO cardio_intervals VALUES ('${id}-interval','${id}-entry',1,60,30,'z4',0.25,165);
+    `);
+    await withLocalTransaction(async db => {
+      for (const [table, key] of [
+        ["workouts", "lift"], ["workout_exercises", "squat"], ["workout_exercises", "press"],
+        ["exercise_sets", "one"], ["exercise_sets", "two"], ["exercise_sets", "three"],
+      ]) {
+        const record = rows(table).find((row: any) => row.id === id + "-" + key);
+        await registerLocalCreation(db, id, table, record.id);
+        await syncService.addToSyncQueueInTransaction(db, id, table, record.id, "insert", record);
+      }
+      await syncService.addToSyncQueueInTransaction(db, id, "workouts", id + "-gym", "update",
+        { id: id + "-gym", name: "Edited circuit" });
+      await syncService.addToSyncQueueInTransaction(db, id, "profiles", id, "update",
+        { id, full_name: "Original" });
+      await queueOwnedDeletion(db, id, "workouts", id + "-old");
+      await db.runAsync("DELETE FROM workouts WHERE id=?", [id + "-old"]);
+    });
+    const insert = queue().find((item: any) => item.record_id === id + "-lift");
+    expect(await withLocalTransaction(db => claimUpload(db, id, insert))).toBe(true);
+    const deletion = queue().find((item: any) => item.record_id === id + "-old");
+    expect(rows("app_meta")).toContainEqual(expect.objectContaining({ key: "workout-delete-owner:" + deletion.id }));
+  }
+
+  it("preserves every dependent row and pending offline operation on recache", async () => {
+    await seed("a");
+    const before = snapshot();
+    expect(tables.map(table => before[table].length)).toEqual([1,1,1,3,3,4,1,1,1]);
+    expect(before.sync_queue).toHaveLength(10);
+    const original = parent();
+    const sync = jest.spyOn(syncService, "sync");
+    expect(await profileService.cacheProfile(profile)).toBe(true);
+    expect(snapshot()).toEqual(before);
+    expect(parent()).toEqual({ ...original, ...profile });
+    expect(sync).not.toHaveBeenCalled();
+    expect(mockRemote).not.toHaveBeenCalled();
+  });
+
+  it("inserts once with nullable fields and no queue writes", async () => {
+    const first = { ...profile, id: "new", age: null, avatar_url: undefined };
+    expect(await profileService.cacheProfile(first)).toBe(true);
+    expect(await profileService.getProfile("new")).toEqual({ ...first, avatar_url: null, gender: null, email: null });
+    expect(queue()).toEqual([]);
+  });
+
+  it("isolates both owners during repeated and overlapping initialization", async () => {
+    await seed("a");
+    await seed("b");
+    const before = snapshot();
+    const a = parent();
+    const b = parent("b");
+    mockRemote.mockResolvedValue({ data: profile, error: null });
+    expect(await Promise.all([
+      profileService.fetchAndCacheProfile("a"), profileService.cacheProfile(profile),
+    ])).toEqual([profile, true]);
+    expect(parent()).toEqual({ ...a, ...profile });
+    expect(parent("b")).toEqual(b);
+    const next = { ...profile, full_name: "Changed", updated_at: "2026-05-01" };
+    expect(await profileService.cacheProfile(next)).toBe(true);
+    const other = { ...profile, id: "b", username: "blair", full_name: "Blair" };
+    expect(await profileService.cacheProfile(other)).toBe(true);
+    expect(parent()).toEqual({ ...a, ...next });
+    expect(parent("b")).toEqual({ ...b, ...other });
+    expect(rows("profiles")).toHaveLength(2);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("retains the original state on initialization, validation and SQL failures, then retries", async () => {
+    await seed("a");
+    const before = snapshot();
+    const original = parent();
+    mockRemote.mockResolvedValue({ error: new Error("offline") });
+    expect(await profileService.fetchAndCacheProfile("a")).toBeNull();
+    for (const invalid of [{ age: 121 }, { current_weight: -1 }, { created_at: null }, { updated_at: null }]) {
+      expect(await profileService.cacheProfile({ ...profile, ...invalid } as typeof profile)).toBe(false);
+    }
+    sqlite.exec("PRAGMA query_only=ON");
+    try {
+      expect(await profileService.cacheProfile(profile)).toBe(false);
+    } finally {
+      sqlite.exec("PRAGMA query_only=OFF");
+    }
+    expect(parent()).toEqual(original);
+    expect(snapshot()).toEqual(before);
+    expect(await profileService.cacheProfile(profile)).toBe(true);
+    expect(snapshot()).toEqual(before);
+  });
 });
 
 it("distinguishes a committed save after a session change without retrying", async () => {
