@@ -9,53 +9,77 @@ import {
 } from "react-native";
 import { useColorTheme } from "@/context/colorThemeContext";
 import RadioGroup, { RadioButtonProps } from "react-native-radio-buttons-group";
-import { useMemo, useState, useCallback } from "react";
+import { useMemo, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { useAuth } from "@/context/authContext";
-import { UserPreferencesUpdate } from "@/types/interfaces/types";
+import { useSessionLifetime } from "@/hooks/useSessionLifetime";
+import { UserPreferences, UserPreferencesUpdate } from "@/types/interfaces/types";
 import { useForm, Controller } from "react-hook-form";
 import Toast from "react-native-toast-message";
 import { useFocusEffect } from "expo-router";
 import { useUserPreference } from "@/context/userPreferenceContext";
-import { preferenceDefaults, preferenceFields } from "@/services/preferenceValues";
+import { preferenceFields } from "@/services/preferenceValues";
 import { tokens } from "@/utils/colorTheme";
 
 export default function Preferences() {
-  const { updateThemePreference, themePreference, theme } = useColorTheme();
+  const { user, sessionKey, isLoading: authLoading } = useAuth();
+  const { userPreferences, isLoading } = useUserPreference();
+  const { theme } = useColorTheme();
+  if (authLoading || isLoading) return <ActivityIndicator color={theme.color.accentStrong} />;
+  if (!user || userPreferences?.user_id !== user.id) {
+    return <Text accessibilityRole="alert" style={{ color: theme.color.textPrimary }}>Preferences unavailable.</Text>;
+  }
+  return <PreferenceForm key={JSON.stringify([user.id, sessionKey])} persisted={userPreferences} />;
+}
 
-  const { user } = useAuth();
-  const { userPreferences, updateUserPreferences } = useUserPreference();
-  const [tempTheme, setTempTheme] = useState<"light" | "dark">(
-    userPreferences?.theme ?? preferenceDefaults.theme,
-  );
-
-  const [isSaving, setIsSaving] = useState(false);
-
-  const c = tokens[tempTheme];
-
-  const {
-    control,
-    handleSubmit,
-    watch,
-    reset,
-    formState: { isDirty, dirtyFields },
-  } = useForm<UserPreferencesUpdate>({
-    defaultValues: {
-      user_id: user?.id || "",
-      ...Object.fromEntries(
-        preferenceFields.map(key => [key, userPreferences?.[key] ?? preferenceDefaults[key]]),
-      ),
-    },
+function PreferenceForm({ persisted }: { persisted: UserPreferences }) {
+  const { updateThemePreference, theme } = useColorTheme();
+  const { updateUserPreferences } = useUserPreference();
+  const isCurrent = useSessionLifetime();
+  const { control, getValues, watch, reset, setValue } = useForm<UserPreferences>({
+    defaultValues: persisted,
   });
+  const baseline = useRef(persisted);
+  const lastPublication = useRef(persisted);
+  const focused = useRef(false);
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [pendingTheme, setPendingTheme] = useState<UserPreferences["theme"]>();
+  const values = watch();
+  const tempTheme = values.theme;
+  const c = tokens[tempTheme];
+  const currentRmFormula = values.rm_formula;
+  const currentSetProgression = values.set_progression_style;
+  const retryTheme = pendingTheme === baseline.current.theme;
+  const canSave = !isSaving && (retryTheme || preferenceFields.some(key => values[key] !== baseline.current[key]));
 
-  const currentRmFormula = watch("rm_formula");
-  const currentSetProgression = watch("set_progression_style");
+  const rebase = useCallback((next: UserPreferences, previous: UserPreferences) => {
+    const current = getValues();
+    const edits = preferenceFields.filter(key => current[key] !== previous[key]);
+    baseline.current = next;
+    reset(next);
+    for (const key of edits) {
+      setValue(key, current[key], { shouldDirty: true });
+    }
+  }, [getValues, reset, setValue]);
+
+  // Wait for the write result before interpreting a publication from that write.
+  useLayoutEffect(() => {
+    if (isSaving || lastPublication.current === persisted) return;
+    lastPublication.current = persisted;
+    rebase(persisted, baseline.current);
+    setPendingTheme(previous => previous === persisted.theme ? previous : undefined);
+  }, [persisted, isSaving, rebase]);
 
   useFocusEffect(
     useCallback(() => {
+      focused.current = true;
       return () => {
-        if (themePreference !== "system") setTempTheme(themePreference);
+        focused.current = false;
+        if (isCurrent() && !saving.current) {
+          setValue("theme", baseline.current.theme, { shouldDirty: true });
+        }
       };
-    }, []),
+    }, [isCurrent, setValue]),
   );
 
   const makeRadio = (id: string, label: string): RadioButtonProps => ({
@@ -139,46 +163,56 @@ export default function Preferences() {
     }
   };
 
-  const onSubmit = async (data: UserPreferencesUpdate) => {
+  const onSubmit = async () => {
+    if (!isCurrent() || !focused.current || saving.current) return;
+    const data = getValues();
+    const changed = preferenceFields.filter(key => data[key] !== baseline.current[key]);
+    if (!changed.length && !retryTheme) return;
+    const patch: UserPreferencesUpdate = {
+      user_id: persisted.user_id,
+      ...Object.fromEntries(changed.map(key => [key, data[key]])),
+    };
+    saving.current = true;
     setIsSaving(true);
-
     try {
-      const response = await updateUserPreferences({
-        user_id: data.user_id,
-        ...Object.fromEntries(
-          preferenceFields.filter(key => dirtyFields[key]).map(key => [key, data[key]]),
-        ),
-      });
-      if (response === "saved") {
-        reset(data);
-        Toast.show({
-          type: "success",
-          text1: "Saved",
-          text2: "Preferences updated.",
-          position: "top",
-        });
-        if (dirtyFields.theme && data.theme) {
-          updateThemePreference(data.theme);
+      if (changed.length) {
+        const response = await updateUserPreferences(patch);
+        if (!isCurrent()) return;
+        if (response !== "saved") {
+          Toast.show({
+            type: "error", text1: "Error", position: "top",
+            text2: response === "committed-unpublished"
+              ? "Saved locally, but the screen could not be updated."
+              : "Failed to save preferences.",
+          });
+          return;
         }
-      } else {
-        Toast.show({
-          type: "error",
-          text1: "Error",
-          text2: response === "committed-unpublished"
-            ? "Saved locally, but the screen could not be updated."
-            : "Failed to save preferences.",
-          position: "top",
-        });
+        // Compare against the submitted snapshot so even a later revert survives.
+        rebase({ ...baseline.current, ...patch }, data);
       }
+      const savedTheme = patch.theme ?? (retryTheme ? pendingTheme : undefined);
+      if (savedTheme) {
+        try {
+          await updateThemePreference(savedTheme);
+        } catch {
+          if (!isCurrent()) return;
+          setPendingTheme(savedTheme);
+          Toast.show({ type: "error", text1: "Theme update failed",
+            text2: "Preferences saved locally. Try saving again to finish updating the theme.", position: "top" });
+          return;
+        }
+        if (!isCurrent()) return;
+        setPendingTheme(undefined);
+      }
+      Toast.show({ type: "success", text1: "Saved", text2: "Preferences updated.", position: "top" });
     } catch {
-      Toast.show({
-        type: "error",
-        text1: "Error",
-        text2: "An unexpected error occurred.",
-        position: "top",
-      });
+      if (isCurrent()) Toast.show({ type: "error", text1: "Error", text2: "An unexpected error occurred.", position: "top" });
     } finally {
-      setIsSaving(false);
+      saving.current = false;
+      if (isCurrent()) {
+        if (!focused.current) setValue("theme", baseline.current.theme, { shouldDirty: true });
+        setIsSaving(false);
+      }
     }
   };
 
@@ -281,10 +315,7 @@ export default function Preferences() {
                 render={({ field: { onChange, value } }) => (
                   <RadioGroup
                     radioButtons={themeRadioButtons}
-                    onPress={(v) => {
-                      onChange(v);
-                      setTempTheme(v as "light" | "dark");
-                    }}
+                    onPress={onChange}
                     selectedId={value}
                     layout="row"
                     containerStyle={styles.radioContainer}
@@ -497,21 +528,23 @@ export default function Preferences() {
 
           {/* Save */}
           <Pressable
-            onPress={handleSubmit(onSubmit)}
+            onPress={onSubmit}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canSave, busy: isSaving }}
             style={({ pressed }) => [
               styles.saveButton,
               {
-                backgroundColor: isDirty ? c.accentStrong : c.surface,
+                backgroundColor: canSave ? c.accentStrong : c.surface,
                 borderColor: c.border,
-                opacity: isDirty ? (pressed ? 0.8 : 1) : 0.5,
+                opacity: canSave ? (pressed ? 0.8 : 1) : 0.5,
               },
             ]}
-            disabled={!isDirty}
+            disabled={!canSave}
           >
             <Text
               style={[
                 styles.saveText,
-                { color: isDirty ? "#fff" : c.textSecondary },
+                { color: canSave ? "#fff" : c.textSecondary },
               ]}
             >
               Save Changes

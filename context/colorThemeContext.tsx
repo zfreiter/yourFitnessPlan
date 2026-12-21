@@ -4,6 +4,7 @@ import React, {
   useContext,
   useState,
   useMemo,
+  useRef,
   useEffect,
   ReactNode,
 } from "react";
@@ -12,6 +13,7 @@ import { tokens } from "@/utils/colorTheme";
 import { useAppInit } from "./AppInitContext";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "./authContext";
+import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 
 // Define the shape of your theme object
 type Color = {
@@ -80,6 +82,8 @@ const ThemeContext = createContext<ColorThemeContextType | undefined>(
 export function ColorThemeProvider({ children }: { children: ReactNode }) {
   const { isDbReady } = useAppInit();
   const { user } = useAuth();
+  const isCurrent = useSessionLifetime();
+  const themeRevision = useRef(0);
   const systemScheme = useColorScheme();
 
   const [themePreference, setThemePreference] =
@@ -90,11 +94,13 @@ export function ColorThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const revision = themeRevision.current;
+    const current = () => !cancelled && isCurrent() && revision === themeRevision.current;
     const loadTheme = async () => {
       try {
         // 1. Check AsyncStorage first
         const saved = await AsyncStorage.getItem("theme");
-        if (cancelled) return;
+        if (!current()) return;
         setThemeReady(true);
 
         if (saved === "light" || saved === "dark" || saved === "system") {
@@ -110,7 +116,7 @@ export function ColorThemeProvider({ children }: { children: ReactNode }) {
             .eq("user_id", user.id)
             .single();
 
-          if (cancelled) return;
+          if (!current()) return;
           if (error) throw error;
 
           const theme = data?.theme ?? "system";
@@ -119,7 +125,7 @@ export function ColorThemeProvider({ children }: { children: ReactNode }) {
           await AsyncStorage.setItem("theme", theme);
         }
       } catch (error) {
-        if (cancelled) return;
+        if (!current()) return;
         setThemeReady(true);
         console.error("Error loading theme:", error);
       }
@@ -131,22 +137,18 @@ export function ColorThemeProvider({ children }: { children: ReactNode }) {
 
   // 🔥 Public function to update theme (used anywhere)
   const updateThemePreference = async (value: ColorThemePreference) => {
-    try {
-      // 1. Update UI immediately
-      setThemePreference(value);
-
-      // 2. Save locally
-      await AsyncStorage.setItem("theme", value);
-
-      // 3. Sync to Supabase
-      if (user) {
-        await supabase.from("user_preferences").upsert({
-          user_id: user.id,
-          theme: value,
-        });
-      }
-    } catch (error) {
-      console.warn("Failed to update theme:", error);
+    if (!isCurrent()) return;
+    const revision = ++themeRevision.current;
+    setThemeReady(true);
+    await AsyncStorage.setItem("theme", value);
+    if (!isCurrent() || revision !== themeRevision.current) return;
+    setThemePreference(value);
+    if (user) {
+      const { error } = await supabase.from("user_preferences").upsert({
+        user_id: user.id,
+        theme: value,
+      });
+      if (error) throw error;
     }
   };
 
