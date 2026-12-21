@@ -1,3 +1,4 @@
+import { headerSave, mockHeaderNavigation } from "@/test-utils/workoutHeader";
 import React from "react";
 import { createRequire } from "module";
 import TestRenderer, { act } from "react-test-renderer";
@@ -50,7 +51,7 @@ jest.mock("expo-checkbox", () => ({ Checkbox: "Checkbox" }));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("@react-navigation/elements", () => ({ useHeaderHeight: () => 0 }));
 jest.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ dispatch: mockDispatch }),
+  useNavigation: () => ({ ...mockHeaderNavigation, dispatch: mockDispatch }),
   usePreventRemove: (_: boolean, callback: typeof mockBack) => { mockBack = callback; },
 }));
 jest.mock("expo-router", () => ({
@@ -141,7 +142,7 @@ async function press(title: string) {
   await act(async () => button.props.onPress());
 }
 async function submit() {
-  const button = tree.root.findByProps({testID: "create-workout-footer"}).findByType(host("Pressable"));
+  const button = headerSave();
   expect(button.props.disabled).toBe(false);
   await act(async () => button.props.onPress());
 }

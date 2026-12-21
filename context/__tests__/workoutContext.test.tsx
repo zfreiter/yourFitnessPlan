@@ -1,3 +1,5 @@
+import { headerSave, mockHeaderNavigation } from "@/test-utils/workoutHeader";
+jest.mock("@react-navigation/native", () => ({ useNavigation: () => mockHeaderNavigation }));
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { FormProvider, useForm } from "react-hook-form";
@@ -70,10 +72,10 @@ it("locks committed creation after reload failure and recovers using only a loca
   const stored = {...fixture("created"), is_completed: 1};
   jest.mocked(workoutService.insertWorkout).mockResolvedValue({success:true,data:null,reloadError:"Workout saved. Reload failed."});
   const tree = await mount(<>{home}<Create workout={stored} /></>);
-  const submit = tree.root.findAllByType("Pressable" as any)[0].props.onPress;
+  const submit = headerSave().props.onPress;
   await act(async () => { await submit(); await submit(); });
   expect(workoutService.insertWorkout).toHaveBeenCalledTimes(1);
-  expect(tree.root.findAllByType("Pressable" as any).find(n=>n.props.children?.props?.children==="Create workout")?.props.disabled).toBe(true);
+  expect(headerSave().props.disabled).toBe(true);
   expect(api.workouts).toEqual([]);
   expect(api.workoutLoadError).toContain("Workout saved");
   expectTotals(0);
@@ -118,7 +120,7 @@ it("blocks stale-baseline writes after committed editing until read-only recover
 it.each(["account-change","unmount"])("does not publish or navigate a committed creation after %s", async outcome => {
   const pending=deferred<any>();jest.mocked(workoutService.insertWorkout).mockReturnValue(pending.promise);
   const tree=await mount(<Create workout={fixture()} />);let saving: any;
-  act(()=>{saving=tree.root.findAllByType("Pressable" as any)[0].props.onPress();});
+  act(()=>{saving=headerSave().props.onPress();});
   if(outcome==="unmount")act(()=>tree.unmount());
   else {mockAuth.user={id:"other"};mockAuth.sessionKey++;await act(async()=>tree.update(<WorkoutProvider><Probe /><Create workout={fixture()} /></WorkoutProvider> as any));}
   await act(async()=>{pending.resolve({success:true,data:null,reloadError:"Saved; reload failed"});await saving;});
@@ -152,9 +154,9 @@ it("keeps the committed-write barrier across session remounts and failed read-on
 
 it("allows a genuine failed creation to be retried, then locks its committed identity", async()=>{
   jest.mocked(workoutService.insertWorkout).mockResolvedValueOnce({success:false,error:"Rolled back"}).mockResolvedValueOnce({success:true,data:fixture()});
-  const tree=await mount(<Create workout={fixture()} />),submit=tree.root.findAllByType("Pressable" as any)[0].props.onPress;
+  const tree=await mount(<Create workout={fixture()} />),submit=headerSave().props.onPress;
   await act(async()=>{await submit();});
-  expect(tree.root.findAllByType("Pressable" as any)[0].props.disabled).toBe(false);
+  expect(headerSave().props.disabled).toBe(false);
   await act(async()=>{await submit();await submit();});
   expect(workoutService.insertWorkout).toHaveBeenCalledTimes(2);
   expect(mockPush).toHaveBeenCalledTimes(1);
@@ -262,7 +264,7 @@ it.each(["strength", "cardio", "circuit"] as const)("publishes committed %s crea
   const commit = deferred<any>();
   jest.mocked(workoutService.insertWorkout).mockReturnValue(commit.promise);
   const tree = await mount(<>{home}<TodaysWorkout /><CalendarIndex /><Create workout={entered} /></>);
-  const create = tree.root.findAllByType("Pressable" as any).find(node => node.findAllByType("Text" as any).some(text => text.props.children === "Create workout"))!;
+  const create = headerSave();
   let saving: any;
   act(() => { saving = create.props.onPress(); });
   expect(api.workouts).toEqual([]);
@@ -279,7 +281,7 @@ it.each(["strength", "cardio", "circuit"] as const)("publishes committed %s crea
 it("does not publish failed creation", async () => {
   jest.mocked(workoutService.insertWorkout).mockResolvedValue({ success: false, error: "SQLite failed" });
   const tree = await mount(<>{home}<Create workout={{...fixture(), is_completed: 1}} /></>);
-  const button = tree.root.findAllByType("Pressable" as any)[0];
+  const button = headerSave();
   await act(async () => { await button.props.onPress(); });
   expect(api.workouts).toEqual([]);
   expectTotals(0);

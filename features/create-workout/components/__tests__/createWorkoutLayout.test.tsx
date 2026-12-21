@@ -1,3 +1,4 @@
+import { headerSave, mockHeaderNavigation } from "@/test-utils/workoutHeader";
 import React from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import TestRenderer, { act } from "react-test-renderer";
@@ -41,7 +42,7 @@ jest.mock("react-native", () => ({
 jest.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 jest.mock("@react-navigation/elements", () => ({ useHeaderHeight: () => 88 }));
 jest.mock("@react-navigation/native", () => {
-  const navigation = {dispatch: (...args: unknown[]) => mockDispatch(...args)};
+  const navigation = {setOptions: (options: Parameters<typeof mockHeaderNavigation.setOptions>[0]) => mockHeaderNavigation.setOptions(options), dispatch: (...args: unknown[]) => mockDispatch(...args)};
   return {useNavigation: () => navigation, usePreventRemove: (prevent: boolean, handler: typeof mockBlocked) => {
     mockPreventRemove = prevent;
     mockBlocked = handler;
@@ -116,9 +117,8 @@ async function mount(type: CreateWorkoutForm["workoutType"] = "strength") {
   await act(async () => typePicker().props.onValueChange(type));
 }
 const scroll = () => tree.root.findByProps({ testID: "create-workout-scroll" });
-const footer = () => tree.root.findByProps({ testID: "create-workout-footer" });
 const alerts = (node: TestRenderer.ReactTestInstance) => node.findAllByProps({ accessibilityRole: "alert" });
-const save = () => footer().findByType(host("Pressable"));
+const save = headerSave;
 beforeEach(() => { jest.mocked(workoutService.getWorkoutById).mockResolvedValue(null); });
 afterEach(async () => {
   await act(async () => tree?.unmount());
@@ -128,10 +128,8 @@ afterEach(async () => {
   mockFocused = true;
 });
 
-it.each(["strength", "circuit", "cardio"] as const)("keeps the %s footer outside the growing scroll content", async type => {
+it.each(["strength", "circuit", "cardio", "open"] as const)("keeps the %s header Save outside the growing scroll content", async type => {
   await mount(type);
-  const initialFooter = footer();
-  const initialStyle = initialFooter.props.style;
   await act(async () => {
     if (type === "cardio") {
       mockForm.setValue("cardio_entries", Array.from({ length: 30 }, (_, i) => ({ id: `cardio-${i}` })) as any);
@@ -140,11 +138,9 @@ it.each(["strength", "circuit", "cardio"] as const)("keeps the %s footer outside
     }
   });
   expect(scroll().findAllByProps({ testID: "exercise-row" }).length).toBeGreaterThanOrEqual(30);
-  expect(scroll().findAllByProps({ testID: "create-workout-footer" })).toHaveLength(0);
-  expect(footer()).toBe(initialFooter);
-  expect(footer().props.style).toEqual(initialStyle);
-  expect(footer().props.style.flexShrink).toBe(0);
-  expect(footer().props.style.marginTop).toBeUndefined();
+  expect(tree.root.findAllByProps({ testID: "create-workout-footer" })).toHaveLength(0);
+  expect(tree.root.findAllByProps({ accessibilityLabel: "Save workout" })).toHaveLength(0);
+  expect(save().props.accessibilityLabel).toBe("Save workout");
   expect(scroll().props.style).toMatchObject({ flexBasis: 0, flexShrink: 1, minHeight: 0 });
 });
 
@@ -158,7 +154,6 @@ it("keeps growing circuit warnings scrollable without changing disabled-state va
     id: `circuit-${i}`, workout_id: "draft", round_number: 3, rest_after_round: 30,
   }))));
   expect(alerts(scroll())).toHaveLength(12);
-  expect(alerts(footer())).toHaveLength(0);
   expect(save().props.disabled).toBe(true);
   expect(save().props.accessibilityState.disabled).toBe(true);
   await act(async () => mockForm.setValue("circuit_rounds", []));
@@ -166,7 +161,7 @@ it("keeps growing circuit warnings scrollable without changing disabled-state va
   expect(mockForm.getValues("name")).toBe("Circuit workout");
 });
 
-it.each(["android", "ios"])("keeps the footer inside keyboard avoidance with the navigation offset on %s", async os => {
+it.each(["android", "ios"])("keeps the header Save outside keyboard avoidance with the navigation offset on %s", async os => {
   const previousOS = Platform.OS;
   Object.defineProperty(Platform, "OS", { value: os, configurable: true });
   try {
@@ -174,11 +169,12 @@ it.each(["android", "ios"])("keeps the footer inside keyboard avoidance with the
     const keyboard = tree.root.findByType(host("KeyboardAvoidingView"));
     expect(keyboard.props.behavior).toBe(os === "ios" ? "padding" : "height");
     expect(keyboard.props.keyboardVerticalOffset).toBe(88);
-    expect(keyboard.findByProps({ testID: "create-workout-footer" })).toBe(footer());
+    expect(keyboard.findAllByProps({ accessibilityLabel: "Save workout" })).toHaveLength(0);
     expect(scroll().props.keyboardShouldPersistTaps).toBe("handled");
     expect(scroll().props.nestedScrollEnabled).toBe(true);
     expect(tree.root.findByType(host("SafeAreaView")).props.edges).toEqual(["bottom"]);
-    expect(footer().props.style.marginBottom).toBeUndefined();
+    expect(save().props.style({ pressed: false }).height).toBeGreaterThanOrEqual(44);
+    expect(save().props.children.props.style.height).toBe(36);
   } finally { Object.defineProperty(Platform, "OS", { value: previousOS, configurable: true }); }
 });
 
@@ -479,6 +475,7 @@ it("backs up a failed save and clears the draft after a successful retry", async
   await act(async () => save().props.onPress());
   expect((await readDraft()).state).toBe("cleared");
   expect(mockPush).toHaveBeenCalledTimes(1);
+  expect(mockPush).toHaveBeenCalledWith("/(app)/main/home");
   await reopen();
   expect(screenText()).not.toContain("Restore Draft");
 });

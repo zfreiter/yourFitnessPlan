@@ -247,3 +247,28 @@ it("rejects a previous session's delayed workout snapshot after same-account re-
   expect(workouts.workouts).toEqual(rows);
   expect(workouts.workouts.some(row => row.id === "stale")).toBe(false);
 });
+
+it.each(["CreateWorkout", "[workoutId]"])("renders the %s header action after existing controls", async route => {
+  await mount(session("user"));
+  const header = tree.root.findByType("Stack" as any).props.screenOptions.header;
+  const { options } = tree.root.findByProps({ name: route }).props;
+  const goBack = jest.fn(), onMenuPress = jest.fn();
+  const save = React.createElement("Pressable", { accessibilityLabel: "Save workout" });
+  let bar!: TestRenderer.ReactTestRenderer;
+  act(() => {
+    bar = TestRenderer.create(header({
+      options: { ...options, onMenuPress, headerRight: () => save },
+      navigation: { canGoBack: () => true, goBack },
+    }));
+  });
+  const controls = bar.root.findAllByType("Pressable" as any);
+  expect(controls.at(-1)?.props.accessibilityLabel).toBe("Save workout");
+  expect(bar.root.findByType("Text" as any).props).toMatchObject({ children: options.title, numberOfLines: 1 });
+  controls[0].props.onPress();
+  expect(goBack).toHaveBeenCalledTimes(1);
+  if (route === "[workoutId]") {
+    controls[1].props.onPress();
+    expect(onMenuPress).toHaveBeenCalledTimes(1);
+  }
+  act(() => bar.unmount());
+});

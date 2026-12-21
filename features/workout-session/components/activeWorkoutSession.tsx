@@ -12,7 +12,6 @@ import { useExerciseReorderScroll } from "@/hooks/useExerciseReorderScroll";
 import { useWorkoutLeaveGuard } from "@/hooks/useWorkoutLeaveGuard";
 
 import { Workout } from "@/types/interfaces/types";
-import { emptyCircuitMessages } from "@/utils/circuitValidation";
 import { useColorTheme } from "@/context/colorThemeContext";
 import {
   useWorkoutSession,
@@ -30,7 +29,7 @@ import { CardioBuilder } from "@/features/create-workout/components/cardioBuilde
 import { CircuitBuilder } from "@/features/create-workout/components/circuitBuilder";
 import { SaveAsTemplate } from "./SaveAsTemplate";
 import { UnsavedChangesModal } from "./UnsavedChangesModal";
-import UpdateManagerFabButton from "./updateManagerFabButton";
+import WorkoutSessionSave from "./WorkoutSessionSave";
 
 interface ActiveWorkoutSessionProps {
   workout: Workout;
@@ -39,15 +38,13 @@ interface ActiveWorkoutSessionProps {
 function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
   const { theme } = useColorTheme();
   const session = useWorkoutSession();
-  const { isUpdateNeeded, saveError } = session;
+  const { saveError } = session;
   const { leaveError, modalProps } = useWorkoutLeaveGuard(workout.id, workout.user_id, session);
   const exercises = useWatch<Workout, "exercises">({ name: "exercises" });
   const { getValues } = useFormContext<Workout>();
   const reorderScroll = useExerciseReorderScroll((exercises ?? []).map(exercise => exercise.id));
   const followMovedExercise = (id: string) => reorderScroll.followExercise(id,
     (getValues("exercises") ?? []).map(exercise => exercise.id));
-  const circuits = useWatch<Workout, "circuit_rounds">({ name: "circuit_rounds" });
-  const hasEmptyCircuits = emptyCircuitMessages(exercises, circuits).length > 0;
   const workoutType = useWatch<Workout>({
     name: "workoutType",
   });
@@ -130,8 +127,8 @@ function ActiveWorkoutSessionContent({ workout }: ActiveWorkoutSessionProps) {
 
           <SaveAsTemplate workoutId={workout.id} ownerId={workout.user_id} />
           <CompleteWorkoutButton />
+          <WorkoutSessionSave />
         </ScrollView>
-        {(isUpdateNeeded || hasEmptyCircuits) && <UpdateManagerFabButton />}
       </KeyboardAvoidingView>
       <UnsavedChangesModal {...modalProps} />
     </SafeAreaView>

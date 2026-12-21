@@ -45,7 +45,7 @@ jest.mock("@/features/create-workout/components/descriptionInput", () => ({ Desc
 jest.mock("@/features/create-workout/components/durationWheelPicker", () => () => null);
 jest.mock("@/features/create-workout/components/perceivedEffort", () => ({ PerceivedEffortInput: () => null }));
 jest.mock("@/features/create-workout/components/complete", () => ({ CompleteWorkoutButton: () => null }));
-jest.mock("../updateManagerFabButton", () => () => null);
+jest.mock("../WorkoutSessionSave", () => () => null);
 jest.mock("@/features/create-workout/components/exerciseCard", () => ({ ExerciseCard: (props: any) => {
   const React = require("react");
   const node = React.useRef(null);

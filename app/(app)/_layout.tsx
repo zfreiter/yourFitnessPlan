@@ -76,7 +76,10 @@ export default function RootLayout() {
             {/* Center — title */}
             {options.title !== "Login" && options.title !== "Register" ? (
               <Text
+                numberOfLines={1}
                 style={{
+                  flexShrink: 1,
+                  marginHorizontal: 8,
                   color: theme.color.textPrimary,
                   fontSize: 18,
                   fontFamily: theme.fonts.heading,
@@ -88,30 +91,33 @@ export default function RootLayout() {
               <View></View>
             )}
 
-            {/* Right — menu button or spacer */}
-            {options.title === "Workout Session" ? (
-              <Pressable
-                onPress={() => (options as any).onMenuPress?.()}
-                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-              >
-                <View
-                  style={{
-                    borderWidth: 1,
-                    borderColor: theme.color.border,
-                    backgroundColor: theme.color.surface2,
-                    borderRadius: 100,
-                    width: 36,
-                    height: 36,
-                    justifyContent: "center",
-                    alignItems: "center",
-                  }}
+            {/* Right — session menu and editor action */}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {options.title === "Workout Session" ? (
+                <Pressable
+                  onPress={() => (options as any).onMenuPress?.()}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
                 >
-                  <Ionicons name="menu" size={20} color={theme.color.accent} />
-                </View>
-              </Pressable>
-            ) : (
-              <View style={{ width: 36, height: 36 }} />
-            )}
+                  <View
+                    style={{
+                      borderWidth: 1,
+                      borderColor: theme.color.border,
+                      backgroundColor: theme.color.surface2,
+                      borderRadius: 100,
+                      width: 36,
+                      height: 36,
+                      justifyContent: "center",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={20} color={theme.color.accent} />
+                  </View>
+                </Pressable>
+              ) : options.headerRight ? null : (
+                <View style={{ width: 36, height: 36 }} />
+              )}
+              {options.headerRight?.({ canGoBack: navigation.canGoBack() })}
+            </View>
           </View>
         ),
       }}

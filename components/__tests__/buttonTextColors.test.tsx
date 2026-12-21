@@ -1,3 +1,5 @@
+import { headerSave, mockHeaderNavigation } from "@/test-utils/workoutHeader";
+jest.mock("@react-navigation/native", () => ({ useNavigation: () => mockHeaderNavigation }));
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { FormProvider, useForm, UseFormReturn } from "react-hook-form";
@@ -75,8 +77,8 @@ describe.each(["light", "dark"] as const)("%s workout button labels", mode => {
       return <FormProvider {...form}><CreateWorkoutButton /></FormProvider>;
     }
     const tree = render(<Harness />);
-    const button = () => tree.root.findByType(host("Pressable"));
-    const label = () => button().findByType(host("Text"));
+    const button = headerSave;
+    const label = () => button().props.children.props.children;
     expect(button().props.disabled).toBe(true);
     expect(label().props.style.color).toBe(tokens[mode].textOnDisabled);
     act(() => form.setValue("name", "Workout"));
