@@ -1350,22 +1350,6 @@ const syncStages = {
     console.log("Pull from Supabase complete");
   },
 
-  // Clean up old local workouts (keep last, current, next month only)
-  cleanupOldWorkouts: async (userId: string): Promise<void> => {
-    const db = await getDB();
-    try {
-      await db.runAsync(
-        `DELETE FROM workouts 
-         WHERE user_id = ?
-         AND scheduled_datetime < date('now', 'start of month', '-1 month')
-         AND is_completed = 1`,
-        [userId],
-      );
-    } catch (error) {
-      console.error("Error cleaning up old workouts:", error);
-    }
-  },
-
   // Main sync function - call this on app launch
   sync: async (supabase: SupabaseClient, userId: string, checkSession: CheckSession = keepSession): Promise<void> => {
     checkSession();
@@ -1403,10 +1387,7 @@ const syncStages = {
         await syncService.pullFromSupabase(supabase, userId, checkSession);
       }
 
-      // Clean up old local data
       checkSession();
-      await syncService.cleanupOldWorkouts(userId);
-
       if ((await getPendingWorkoutQueueCount(await getDB(), userId)) > 0) {
         throw new WorkoutChangesPending("Workout changes are still pending sync");
       }

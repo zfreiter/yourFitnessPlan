@@ -1763,3 +1763,275 @@ it("does not treat authenticated remote hydration as local-only creation", async
   expect((await pending()).map((row:any)=>row.operation)).toEqual(["delete"]);
   expect((await syncService.pushToSupabase("user",server.client)).success).toBe(true);
 });
+
+describe("historical workout retention", () => {
+  const old = "2001-02-01T12:00:00.000Z";
+
+  beforeEach(async () => {
+    syncService.setAuthenticatedUser("user");
+    await local.db.runAsync("INSERT INTO exercise_unit_combinations (exercise_id,unit_combination) VALUES ('catalog','reps||weight')");
+  });
+
+  afterEach(() => syncService.setAuthenticatedUser("user"));
+
+  async function snapshot() {
+    expect(await local.db.getFirstAsync("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
+    expect(await local.db.getAllAsync("PRAGMA foreign_key_check")).toEqual([]);
+    return persistedState();
+  }
+
+  async function insertHistorical() {
+    const workout = fixture();
+    workout.scheduled_datetime = old;
+    workout.is_completed = 1;
+    workout.completed_at = old;
+    workout.exercises[0].validUnits = ["reps", "weight"];
+    workout.exercises[0].sets[0].weight = 135.75;
+    workout.cardio_entries[0].distance = 1.25;
+    expect(await workoutService.insertWorkout(workout, "user")).toMatchObject({ success: true });
+  }
+
+  async function established(insert = true) {
+    const server = remote();
+    await local.db.runAsync("INSERT INTO app_meta VALUES ('workouts_synced_at:user','previous')");
+    if (insert) {
+      await insertHistorical();
+      expect(await syncService.pushToSupabase("user", server.client)).toEqual({ success: true });
+    }
+    return server;
+  }
+
+  async function rename() {
+    const stored = (await workoutService.getWorkoutById("user", "workout"))!;
+    const changes = buildWorkoutChanges(stored, { ...stored, name: "Local edit" });
+    expect(await workoutService.updateWorkout("user", "workout", changes, stored)).toMatchObject({ success: true });
+  }
+
+  // Hold the empty result after SQLite has read it, allowing a real mutation to commit.
+  function pauseDrain() {
+    const entered = gate(), resume = gate();
+    const read = local.db.getFirstAsync;
+    local.db.getFirstAsync = async (sql: string, ...args: any[]) => {
+      const result = await read(sql, ...args);
+      if (sql.includes("COUNT(*) AS count FROM sync_queue WHERE user_id = ? AND synced = 0")) {
+        local.db.getFirstAsync = read;
+        expect(result.count).toBe(0);
+        entered.release();
+        await resume.promise;
+      }
+      return result;
+    };
+    return { entered, resume };
+  }
+
+  it.each(["insert", "rename", "set", "template startup", "delete"])(
+    "preserves a historical %s committed after startup upload drain", async mode => {
+      const server = await established(mode !== "insert");
+      const { entered, resume } = pauseDrain();
+      const startup = mode === "template startup"
+        ? syncService.syncOnStartup(server.client, "user", () => true).then(result => result.workout)
+        : syncService.sync(server.client, "user").then(() => ({ success: true }), error => ({ success: false, error }));
+      await entered.promise;
+      const writes = server.writes.length;
+      try {
+        if (mode === "insert") await insertHistorical();
+        else if (mode === "set") {
+          const set = fixture().exercises[0].sets[0];
+          expect(await setService.updateSet("user", { ...set, weight: 140.75 })).toMatchObject({ success: true });
+        } else if (mode === "delete") {
+          expect(await workoutService.deleteWorkout("user", "workout")).toMatchObject({ success: true });
+          expect(await readDeletionEvidence(local.db, "user", "workouts", "workout")).toMatchObject({ remoteConfirmed: false });
+        } else await rename();
+
+        const before = await snapshot();
+        expect(before.slice(0, 6).map(rows => rows.length)).toEqual(Array(6).fill(mode === "delete" ? 0 : 1));
+        expect(await pending()).toHaveLength(mode === "insert" || mode === "delete" ? 6 : 1);
+        resume.release();
+        expect(await startup).toMatchObject({ success: false, error: expect.objectContaining({ message: "Workout changes are still pending sync" }) });
+        expect(await snapshot()).toEqual(before);
+        expect(server.writes).toHaveLength(writes);
+
+        await syncService.sync(server.client, "user");
+        expect(await pending()).toEqual([]);
+        if (mode === "delete") {
+          expect(await workoutService.getWorkoutById("user", "workout")).toBeNull();
+          for (const table of Object.values(server.tables)) expect(Object.keys(table)).toHaveLength(0);
+        } else {
+          expect(server.tables.workouts.workout).toMatchObject({
+            user_id: "user", scheduled_datetime: old, is_completed: true,
+            name: mode === "rename" || mode === "template startup" ? "Local edit" : fixture().name,
+          });
+          expect(server.tables.circuit_rounds.round.workout_id).toBe("workout");
+          expect(server.tables.workout_exercises.exercise).toMatchObject({ workout_id: "workout", circuit_id: "round" });
+          expect(server.tables.exercise_sets.set).toMatchObject({ workout_exercise_id: "exercise", weight: mode === "set" ? 140.75 : 135.75 });
+          expect(server.tables.cardio_entries.cardio).toMatchObject({ workout_id: "workout", distance: 1.25 });
+          expect(server.tables.cardio_intervals.interval.cardio_entry_id).toBe("cardio");
+          expect((await snapshot()).slice(0, 6)).toEqual(before.slice(0, 6));
+        }
+      } finally { resume.release(); }
+    },
+  );
+
+  it("preserves an edit committed immediately after the initial pull transaction", async () => {
+    const server = await established();
+    await connect(); // New local installation with no sync timestamp.
+    const entered = gate(), resume = gate();
+    const transaction = local.db.withExclusiveTransactionAsync;
+    local.db.withExclusiveTransactionAsync = async (task: any) => {
+      await transaction(task);
+      local.db.withExclusiveTransactionAsync = transaction;
+      entered.release();
+      await resume.promise;
+    };
+    const startup = syncService.sync(server.client, "user");
+    try {
+      await entered.promise;
+      await rename();
+      const before = await snapshot();
+      expect(before[8]).toContainEqual({ key: "workouts_synced_at:user", value: expect.any(String) });
+      expect(await pending()).toHaveLength(1);
+      resume.release();
+      await expect(startup).rejects.toThrow("Workout changes are still pending sync");
+      expect(await snapshot()).toEqual(before);
+      await syncService.sync(server.client, "user");
+      expect(server.tables.workouts.workout.name).toBe("Local edit");
+      expect(await pending()).toEqual([]);
+      expect((await snapshot())[8]).toEqual(before[8]);
+    } finally { resume.release(); }
+  });
+
+  it("retains all ages, grouped strength, circuit and cardio histories across startup and manual refresh", async () => {
+    const server = await established();
+    const strength = { ...fixture(), id: "lift", workoutType: "strength" as const,
+      scheduled_datetime: "2011-03-01T12:00:00Z", is_completed: 1, completed_at: old,
+      circuit_rounds: [], cardio_entries: [],
+      exercises: ["left", "right"].map((id, index) => ({
+        ...strengthExercise(id, index), workout_id: "lift", group_type: "superset" as const, group_id: "pair",
+      })),
+    };
+    const run = { ...fixture(), id: "run", workoutType: "cardio" as const,
+      scheduled_datetime: "2018-03-01T12:00:00Z", is_completed: 1, completed_at: old,
+      circuit_rounds: [], exercises: [], cardio_entries: fixture().cardio_entries.map(entry => ({
+        ...entry, id: "run-entry", workout_id: "run", intervals: entry.intervals?.map(interval => ({
+          ...interval, id: "run-interval", cardio_entry_id: "run-entry",
+        })),
+      })),
+    };
+    for (const workout of [strength, run]) {
+      expect(await workoutService.insertWorkout(workout, "user")).toMatchObject({ success: true });
+    }
+    const dates = ["-5 years", "-1 year", "-5 months", "-1 month", "+0 days", "+1 year"];
+    for (const modifier of dates) {
+      const { day } = await local.db.getFirstAsync("SELECT date('now','start of month',?) AS day", [modifier]);
+      for (const complete of [0, 1]) {
+        const at = day + "T12:00:00Z";
+        expect(await workoutService.insertWorkout({
+          ...strength, id: modifier + complete, exercises: [], scheduled_datetime: at,
+          is_completed: complete, completed_at: complete ? at : null,
+        }, "user")).toMatchObject({ success: true });
+      }
+    }
+    const { cutoff } = await local.db.getFirstAsync("SELECT date('now','start of month','-1 month') AS cutoff");
+    for (const offset of [-1, 0, 10]) {
+      const at = new Date(Date.parse(cutoff) + offset * 86400000).toISOString();
+      expect(await workoutService.insertWorkout({
+        ...strength, id: "edge" + offset, exercises: [], scheduled_datetime: at, completed_at: at,
+      }, "user")).toMatchObject({ success: true });
+    }
+    expect(await syncService.pushToSupabase("user", server.client)).toEqual({ success: true });
+    const before = await snapshot();
+    expect(before[0]).toHaveLength(18);
+    await syncService.sync(server.client, "user");
+    expect(await snapshot()).toEqual(before);
+    await connect();
+    expect(await syncService.refreshWorkouts(server.client, "user")).toMatchObject({ success: true });
+    const refreshed = await snapshot();
+    const loaded = await workoutService.getAllWorkouts("user");
+    expect(loaded.map(w => w.id).sort()).toEqual(before[0].map((w: Workout) => w.id).sort());
+    expect(loaded.find(w => w.id === "lift")?.exercises.map(e => e.group_id)).toEqual(["pair", "pair"]);
+    expect(loaded.find(w => w.id === "run")?.cardio_entries[0].intervals).toHaveLength(1);
+    await syncService.sync(server.client, "user");
+    expect(await snapshot()).toEqual(refreshed);
+    expect(await workoutService.getAllWorkouts("user")).toEqual(loaded);
+  });
+
+  it.each([null, "other"])("retains both histories when the session changes to %s during the final database acquisition", async owner => {
+    const server = await established();
+    await secondAccount();
+    const other = (await workoutService.getWorkoutById("other", "other-workout"))!;
+    const updated = { ...other, scheduled_datetime: old, is_completed: 1, completed_at: old };
+    expect(await workoutService.updateWorkout("other", other.id, buildWorkoutChanges(other, updated), other)).toMatchObject({ success: true });
+    const before = await snapshot();
+    expect((await pending()).every((row: any) => row.user_id === "other")).toBe(true);
+    const entered = gate(), resume = gate();
+    const read = local.db.getFirstAsync;
+    local.db.getFirstAsync = async (sql: string, ...args: any[]) => {
+      const result = await read(sql, ...args);
+      if (sql.includes("SELECT value FROM app_meta WHERE key")) {
+        local.db.getFirstAsync = read;
+        // After the session check, the next acquisition is now the final pending read.
+        jest.mocked(getDB).mockImplementationOnce(async () => {
+          entered.release();
+          await resume.promise;
+          return local.db;
+        });
+      }
+      return result;
+    };
+    const startup = syncService.sync(server.client, "user");
+    await entered.promise;
+    syncService.setAuthenticatedUser(owner);
+    resume.release();
+    await startup;
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("preserves history when a previous session is invalidated during the drain", async () => {
+    const server = await established();
+    const before = await snapshot();
+    const { entered, resume } = pauseDrain();
+    const startup = syncService.sync(server.client, "user");
+    await entered.promise;
+    syncService.invalidateUserSync("user");
+    resume.release();
+    await expect(startup).rejects.toThrow("session changed");
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("retains failed and offline edits until a later authorized startup", async () => {
+    const server = await established();
+    await rename();
+    const before = await snapshot();
+    server.failures.set("workouts", new Error("upload failed"));
+    await expect(syncService.sync(server.client, "user")).rejects.toThrow("upload failed");
+    const failed = await snapshot();
+    expect(failed.slice(0, 7)).toEqual(before.slice(0, 7));
+    expect(failed[8]).toEqual(before[8]);
+    server.failures.clear();
+    jest.mocked(NetInfo.fetch).mockResolvedValueOnce({ isConnected: false } as any);
+    await expect(syncService.sync(server.client, "user")).rejects.toThrow("Offline");
+    expect(await snapshot()).toEqual(failed);
+    await syncService.sync(server.client, "user");
+    expect(server.tables.workouts.workout.name).toBe("Local edit");
+    expect(await pending()).toEqual([]);
+    expect((await snapshot()).slice(0, 6)).toEqual(before.slice(0, 6));
+  });
+
+  it("prunes old acknowledgments only for the active account and preserves historical workouts", async () => {
+    const server = await established();
+    await secondAccount();
+    await local.db.runAsync("UPDATE sync_queue SET created_at = ?", [old]);
+    // Queue maintenance runs only after processing a nonempty upload batch.
+    await rename();
+    const before = await snapshot();
+    const inactive = before[6].filter((row: any) => row.user_id === "other");
+    expect(inactive).toHaveLength(6);
+    expect(before[6]).toHaveLength(13);
+    const latest = before[6][12];
+    await syncService.sync(server.client, "user");
+    const after = await snapshot();
+    expect(after.slice(0, 6)).toEqual(before.slice(0, 6));
+    expect(after[6]).toEqual([...inactive, { ...latest, synced: 1 }]);
+    expect(after[8]).toEqual(before[8]);
+  });
+});
