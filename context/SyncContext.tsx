@@ -14,6 +14,7 @@ interface SyncContextType extends TemplateOutcomes {
   isSyncLoading: boolean;
   isSyncing: boolean;
   isProfileSet: boolean;
+  invalidateProfile: () => void;
   resetSync: () => Promise<void>;
   refreshWorkouts: () => Promise<{ success: boolean; error?: string } & TemplateOutcomes>;
   workoutRevision: number;
@@ -24,6 +25,7 @@ const SyncContext = createContext<SyncContextType>({
   isSyncLoading: true,
   isSyncing: true,
   isProfileSet: false,
+  invalidateProfile: () => {},
   resetSync: async () => {},
   refreshWorkouts: async () => ({ success: false }),
   workoutRevision: 0,
@@ -199,7 +201,15 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         isSyncLoading,
         isSyncing: isSyncing || requests > 0,
         isProfileSet,
-        resetSync: () => initializeSync(),
+        invalidateProfile: () => {
+          if (isCurrent()) setProfileUserId(undefined);
+        },
+        resetSync: async () => {
+          if (!isDbReady || !user || !isCurrent()) return;
+          if (isProfileSet) return initializeSync();
+          // The existing startup effect handles sync once the profile is ready.
+          if (!profileLoading) await initalizeProfile();
+        },
         refreshWorkouts,
         workoutRevision,
         ...(templateOutcome?.scope === scopeKey ? templateOutcome.outcomes : undefined),

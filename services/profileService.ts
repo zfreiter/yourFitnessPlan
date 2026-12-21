@@ -65,7 +65,7 @@ export const profileService: ProfileServiceInterface = {
         return null;
       }
 
-      if (!data) {
+      if (!data || data.id !== userId) {
         console.log("No profile found for user:", userId);
         return null;
       }
@@ -74,6 +74,7 @@ export const profileService: ProfileServiceInterface = {
       const cached = await profileService.cacheProfile(data);
       if (!cached) {
         console.warn("Failed to cache profile in local database");
+        return null;
       }
 
       return data;
