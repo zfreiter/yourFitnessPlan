@@ -1,22 +1,10 @@
-import React, {
-  useContext,
-  createContext,
-  type PropsWithChildren,
-  useState,
-  useEffect,
-} from "react";
-import { getCurrentStreak } from "@/services/generic";
+import { createContext, useContext, useMemo, type PropsWithChildren } from "react";
+import { format } from "date-fns";
+import { workoutTotals } from "@/utils/workoutTotals";
+import { useAuth } from "./authContext";
+import { useWorkout } from "./workoutContext";
 
-interface HomeContextType {
-  resetFlag: boolean;
-  setResetFlag: (flag: boolean) => void;
-  weeklyTotal: number;
-  setWeeklyTotal: (streak: number) => void;
-  monthlyTotal: number;
-  setMonthlyTotal: (streak: number) => void;
-}
-
-const HomeContext = createContext<HomeContextType | undefined>(undefined);
+const HomeContext = createContext<ReturnType<typeof workoutTotals> | undefined>(undefined);
 
 export function useHome() {
   const value = useContext(HomeContext);
@@ -29,34 +17,13 @@ export function useHome() {
 }
 
 export function HomeProvider({ children }: PropsWithChildren) {
-  const [weeklyTotal, setWeeklyTotal] = useState(0);
-  const [monthlyTotal, setMonthlyTotal] = useState(0);
-  const [resetFlag, setResetFlag] = useState(false);
-
-  useEffect(() => {
-    const fetchCurrentStreak = async () => {
-      const { workoutsMonth, workoutsWeek } = await getCurrentStreak();
-
-      setWeeklyTotal(workoutsWeek);
-      setMonthlyTotal(workoutsMonth);
-      setResetFlag(false);
-    };
-
-    fetchCurrentStreak();
-  }, [resetFlag]);
-
-  return (
-    <HomeContext.Provider
-      value={{
-        resetFlag,
-        setResetFlag,
-        weeklyTotal,
-        setWeeklyTotal,
-        monthlyTotal,
-        setMonthlyTotal,
-      }}
-    >
-      {children}
-    </HomeContext.Provider>
+  const { workouts } = useWorkout();
+  const { user } = useAuth();
+  const today = format(new Date(), "yyyy-MM-dd");
+  const totals = useMemo(
+    () => workoutTotals(workouts, user?.id, today),
+    [workouts, user?.id, today],
   );
+
+  return <HomeContext.Provider value={totals}>{children}</HomeContext.Provider>;
 }

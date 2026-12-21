@@ -75,6 +75,7 @@ export default function CalendarIndex({}) {
 
     workouts.forEach((workout, index) => {
       const localDate = toLocalDateString(workout.scheduled_datetime);
+      if (!localDate) return;
       if (!(localDate in formatWorkoutDate)) {
         formatWorkoutDate[localDate] = { dots: [] };
       }

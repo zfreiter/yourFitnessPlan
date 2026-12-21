@@ -1,5 +1,5 @@
 import { useSessionLifetime } from "@/hooks/useSessionLifetime";
-import { parseScheduledDate } from "@/utils/scheduledDate";
+import { toLocalDateString } from "@/utils/date";
 import { buildWorkoutChanges } from "@/utils/workoutChangeUtils";
 import { exerciseService } from "@/services/exerciseService";
 import { workoutService, type WorkoutSaveResult } from "@/services/workoutService";
@@ -295,12 +295,7 @@ export function WorkoutProvider({ children }: PropsWithChildren) {
   }, [workouts, user?.id, isAuthLoading]);
 
   const currentWorkouts = useMemo(() => {
-    return visibleWorkouts.filter(
-      (workout) => {
-        const scheduled = parseScheduledDate(workout.scheduled_datetime);
-        return scheduled !== null && format(scheduled, "yyyy-MM-dd") === today;
-      },
-    );
+    return visibleWorkouts.filter(workout => toLocalDateString(workout.scheduled_datetime) === today);
   }, [visibleWorkouts, today]);
 
   async function saveWorkoutToDb(

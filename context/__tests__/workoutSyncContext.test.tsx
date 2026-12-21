@@ -3,6 +3,7 @@ import React, { useEffect } from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { SyncProvider, useSync } from "../SyncContext";
 import { WorkoutProvider, useWorkout } from "../workoutContext";
+import { HomeProvider, useHome } from "../HomeContext";
 import { syncService } from "@/services/syncService";
 import { workoutService } from "@/services/workoutService";
 import { Workout } from "@/types/interfaces/types";
@@ -27,10 +28,20 @@ let sync!: ReturnType<typeof useSync>, workouts!: ReturnType<typeof useWorkout>,
 let localRows: Workout[];
 const date = new Date(); date.setHours(12,0,0,0);
 const fixture = (): Workout => ({ id: "workout", user_id: "user", name: "Local", workoutType: "circuit", scheduled_datetime: date.toISOString(), is_completed: 0, exercises: [], cardio_entries: [], circuit_rounds: [] });
-function Probe() { sync = useSync(); workouts = useWorkout(); useEffect(() => { mounts++; }, []); return null; }
+let totals: ReturnType<typeof useHome>;
+function Probe() {
+  sync = useSync();
+  workouts = useWorkout();
+  totals = useHome();
+  useEffect(() => { mounts++; }, []);
+  return null;
+}
+function Providers() {
+  return <SyncProvider><WorkoutProvider><HomeProvider><Probe /></HomeProvider></WorkoutProvider></SyncProvider>;
+}
 let tree: TestRenderer.ReactTestRenderer;
 async function mount() {
-  await act(async () => { tree = TestRenderer.create(<SyncProvider><WorkoutProvider><Probe /></WorkoutProvider></SyncProvider> as Parameters<typeof TestRenderer.create>[0]); });
+  await act(async () => { tree = TestRenderer.create(<Providers />); });
 }
 beforeEach(() => {
   localRows = [fixture()]; mounts = 0;
@@ -59,11 +70,13 @@ it("keeps the provider and committed workouts mounted after a failed remote sync
 });
 it("reloads context after a successful refresh has committed the local replacement", async () => {
   await mount();
+  expect(totals).toEqual({weeklyTotal: 0, monthlyTotal: 0});
   jest.mocked(syncService.refreshWorkouts).mockImplementation(async () => {
-    localRows = [{ ...fixture(), name: "Refreshed", duration: 40 }];
+    localRows = [{ ...fixture(), name: "Refreshed", duration: 40, is_completed: 1 }];
     return { success: true };
   });
   await act(async () => { expect((await sync.refreshWorkouts()).success).toBe(true); });
+  expect(totals).toEqual({weeklyTotal: 1, monthlyTotal: 1});
   expect(workouts.workouts).toEqual(localRows); expect(mounts).toBe(1);
 });
 it("does not reload or discard local state when refresh fails", async () => {
@@ -118,7 +131,7 @@ it("does not let stale refresh or startup callbacks request sync after switching
   const oldRefresh = sync.refreshWorkouts, oldReset = sync.resetSync;
   mockUser.id = "other";
   try {
-    await act(async () => { tree.update(<SyncProvider><WorkoutProvider><Probe /></WorkoutProvider></SyncProvider> as Parameters<typeof tree.update>[0]); });
+    await act(async () => { tree.update(<Providers />); });
     jest.mocked(syncService.sync).mockClear(); jest.mocked(syncService.refreshWorkouts).mockClear();
     await act(async () => { expect((await oldRefresh()).success).toBe(false); await oldReset(); });
     expect(syncService.sync).not.toHaveBeenCalled(); expect(syncService.refreshWorkouts).not.toHaveBeenCalled();

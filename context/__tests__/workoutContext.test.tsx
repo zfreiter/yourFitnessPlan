@@ -2,6 +2,7 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { FormProvider, useForm } from "react-hook-form";
 import { WorkoutProvider, useWorkout } from "../workoutContext";
+import { HomeProvider, useHome } from "../HomeContext";
 import { WorkoutSessionProvider, useWorkoutSession, WorkoutSessionContextType } from "../WorkoutSessionContext";
 import { workoutService } from "@/services/workoutService";
 import { exerciseService } from "@/services/exerciseService";
@@ -39,6 +40,10 @@ let api!: ReturnType<typeof useWorkout>, session!: WorkoutSessionContextType, fo
 let renders = 0;
 const trees: TestRenderer.ReactTestRenderer[] = [];
 function Probe() { api = useWorkout(); renders++; return null; }
+let totals: ReturnType<typeof useHome>;
+function TotalsProbe() { totals = useHome(); return null; }
+const home = <HomeProvider><TotalsProbe /></HomeProvider>;
+const expectTotals = (count: number) => expect(totals).toEqual({weeklyTotal: count, monthlyTotal: count});
 function Session({ workout }: { workout: Workout }) {
   form = useForm<Workout>({ defaultValues: workout });
   return <FormProvider {...form}><WorkoutSessionProvider workout={workout}><SessionProbe /></WorkoutSessionProvider></FormProvider>;
@@ -62,20 +67,22 @@ beforeEach(() => {
 afterEach(() => { act(() => trees.splice(0).forEach(tree => tree.unmount())); jest.resetAllMocks(); });
 
 it("locks committed creation after reload failure and recovers using only a local read", async () => {
-  const stored = fixture("created");
+  const stored = {...fixture("created"), is_completed: 1};
   jest.mocked(workoutService.insertWorkout).mockResolvedValue({success:true,data:null,reloadError:"Workout saved. Reload failed."});
-  const tree = await mount(<Create workout={stored} />);
+  const tree = await mount(<>{home}<Create workout={stored} /></>);
   const submit = tree.root.findAllByType("Pressable" as any)[0].props.onPress;
   await act(async () => { await submit(); await submit(); });
   expect(workoutService.insertWorkout).toHaveBeenCalledTimes(1);
   expect(tree.root.findAllByType("Pressable" as any).find(n=>n.props.children?.props?.children==="Create workout")?.props.disabled).toBe(true);
   expect(api.workouts).toEqual([]);
   expect(api.workoutLoadError).toContain("Workout saved");
+  expectTotals(0);
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(workoutService.getWorkoutById).not.toHaveBeenCalled();
   jest.mocked(workoutService.getAllWorkouts).mockResolvedValue([stored]);
   await act(async () => { await tree.root.findByProps({accessibilityLabel:"Retry loading workouts"}).props.onPress(); });
   expect(api.workouts).toEqual([stored]);
+  expectTotals(1);
   expect(api.workoutLoadError).toBeNull();
   expect(workoutService.insertWorkout).toHaveBeenCalledTimes(1);
 });
@@ -193,6 +200,32 @@ it("preserves a record on failed targeted hydration", async () => {
   expect(api.workoutLoadError).not.toBeNull();
 });
 
+it("derives totals from local reloads and refresh revisions, clearing old accounts during hydration", async () => {
+  const first = {...fixture("one"), is_completed: 1};
+  const second = {...first, id: "two"};
+  const other = {...first, user_id: "other", id: "other-workout"};
+  const tree = await mount(home);
+  const render = () => <WorkoutProvider><Probe />{home}</WorkoutProvider>;
+  expectTotals(0);
+  jest.mocked(workoutService.getAllWorkouts).mockResolvedValue([first, other]);
+  await act(async () => api.reloadWorkouts());
+  expectTotals(1);
+  jest.mocked(workoutService.getAllWorkouts).mockResolvedValue([first, second]);
+  mockSync.workoutRevision++;
+  await act(async () => tree.update(render()));
+  expectTotals(2);
+  const pending = deferred<Workout[]>();
+  jest.mocked(workoutService.getAllWorkouts).mockReturnValueOnce(pending.promise);
+  mockAuth.user = {id: "other"};
+  mockAuth.sessionKey++;
+  await act(async () => tree.update(render()));
+  expectTotals(0);
+  expect(api.workouts).toEqual([]);
+  await act(async () => pending.resolve([first, other]));
+  expectTotals(1);
+  expect(api.workouts).toEqual([other]);
+});
+
 it("ignores a failed startup read after a post-sync load succeeds", async () => {
   const startup = deferred<Workout[]>(), refreshed = fixture("refreshed");
   jest.mocked(workoutService.getAllWorkouts).mockReturnValueOnce(startup.promise).mockResolvedValue([refreshed]);
@@ -225,27 +258,31 @@ it.each(["success", "failure"])("does not publish %s after unmount", async outco
 });
 
 it.each(["strength", "cardio", "circuit"] as const)("publishes committed %s creation to Home and Calendar without a remote request", async type => {
-  const entered = fixture("new", type), saved = { ...entered, description: "hydrated", duration: 42 };
+  const entered = {...fixture("new", type), is_completed: 1}, saved = { ...entered, description: "hydrated", duration: 42 };
   const commit = deferred<any>();
   jest.mocked(workoutService.insertWorkout).mockReturnValue(commit.promise);
-  const tree = await mount(<><TodaysWorkout /><CalendarIndex /><Create workout={entered} /></>);
+  const tree = await mount(<>{home}<TodaysWorkout /><CalendarIndex /><Create workout={entered} /></>);
   const create = tree.root.findAllByType("Pressable" as any).find(node => node.findAllByType("Text" as any).some(text => text.props.children === "Create workout"))!;
   let saving: any;
   act(() => { saving = create.props.onPress(); });
   expect(api.workouts).toEqual([]);
+  expectTotals(0);
   await act(async () => { commit.resolve({ success: true, data: saved }); await saving; });
   expect(api.workouts).toEqual([saved]);
+  expectTotals(1);
   expect(api.workouts[0]).not.toBe(saved);
   expect(texts(tree).filter(text => typeof text === "string" && text.startsWith("new:new:"))).toHaveLength(2);
   act(() => api.insertWorkout(saved));
   expect(api.workouts).toHaveLength(1);
+  expectTotals(1);
 });
 it("does not publish failed creation", async () => {
   jest.mocked(workoutService.insertWorkout).mockResolvedValue({ success: false, error: "SQLite failed" });
-  const tree = await mount(<Create workout={fixture()} />);
+  const tree = await mount(<>{home}<Create workout={{...fixture(), is_completed: 1}} /></>);
   const button = tree.root.findAllByType("Pressable" as any)[0];
   await act(async () => { await button.props.onPress(); });
   expect(api.workouts).toEqual([]);
+  expectTotals(0);
 });
 it.each(["strength", "cardio", "circuit"] as const)("session saves replace the hydrated %s record and notify subscribers", async type => {
   const stored = fixture("workout", type);
@@ -383,10 +420,12 @@ it("hydrates a successful session save that did not return its saved record", as
   expect(session.isUpdateNeeded).toBe(false);
 });
 
-it("retains invalid legacy schedules without crashing the Home selection", async () => {
-  const invalid = { ...fixture(), scheduled_datetime: "invalid" };
+it("retains invalid legacy schedules without publishing invalid calendar markers or totals", async () => {
+  const invalid = { ...fixture(), is_completed: 1, scheduled_datetime: "invalid" };
   jest.mocked(workoutService.getAllWorkouts).mockResolvedValue([invalid]);
-  await mount();
+  const tree = await mount(<>{home}<CalendarIndex /></>);
+  expect(tree.root.findByType("Calendar" as any).props.markedDates).toEqual({});
+  expectTotals(0);
   expect(api.workouts).toEqual([invalid]); expect(api.currentWorkouts).toEqual([]);
 });
 

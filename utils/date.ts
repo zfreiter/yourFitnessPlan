@@ -1,4 +1,5 @@
 import { format, formatISO } from "date-fns";
+import { parseScheduledDate } from "./scheduledDate";
 
 export function convertDate(dateToConvert: Date): string {
   const yyyy = dateToConvert.getFullYear();
@@ -21,10 +22,7 @@ export function formatDateForDatabase(date: Date): string {
   return formatISO(date); // e.g. "2026-04-09T18:30:00-07:00"
 }
 
-export function toLocalDateString(isoString: string): string {
-  const date = new Date(isoString);
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+export function toLocalDateString(scheduled: string): string | null {
+  const date = parseScheduledDate(scheduled);
+  return date ? format(date, "yyyy-MM-dd") : null;
 }
