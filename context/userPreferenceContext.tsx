@@ -7,7 +7,6 @@ import {
   ReactNode,
   useContext,
 } from "react";
-import { supabase } from "@/lib/supabaseClient";
 import {
   UserPreferences,
   UserPreferencesUpdate,
@@ -49,7 +48,7 @@ export const UserPreferenceProvider = ({
   const { user, sessionKey, isLoading: isAuthLoading } = useAuth();
   const isCurrent = useSessionLifetime();
 
-  const { isProfileSet } = useSync();
+  const { isProfileSet, preferenceRevision } = useSync();
   const owner = user?.id;
   const revision = useRef(0);
 
@@ -74,34 +73,21 @@ export const UserPreferenceProvider = ({
   };
 
   useEffect(() => {
-    setUserPreferences(null);
     if (isAuthLoading || !owner || !isProfileSet) {
+      setUserPreferences(null);
       setIsLoading(false);
       return;
     }
     let active = true;
     const start = revision.current;
     const canPublish = () => active && isCurrent() && revision.current === start;
-    setIsLoading(true);
+    // A committed sync refreshes in place so a dirty Settings form stays mounted.
+    if (userPreferences?.user_id !== owner) setIsLoading(true);
     async function load(id: string) {
       try {
         let record = await userPreferenceService.getUserPreferences(id);
         if (!record && canPublish()) {
-          let remote = null;
-          try {
-            const { data, error } = await supabase
-              .from("user_preferences")
-              .select("*")
-              .eq("user_id", id)
-              .maybeSingle();
-            if (error) throw error;
-            remote = data;
-          } catch (error) {
-            if (!canPublish()) return;
-            console.warn("Remote preferences unavailable, initializing locally", error);
-          }
-          if (!canPublish()) return;
-          record = await userPreferenceService.cacheUserPreferences(id, remote, canPublish);
+          record = await userPreferenceService.cacheUserPreferences(id, null, canPublish);
         }
         if (record?.user_id === id && canPublish()) setUserPreferences(record);
       } catch (error) {
@@ -112,7 +98,7 @@ export const UserPreferenceProvider = ({
     }
     void load(owner);
     return () => { active = false; };
-  }, [owner, isAuthLoading, isProfileSet, sessionKey, isCurrent]);
+  }, [owner, isAuthLoading, isProfileSet, sessionKey, isCurrent, preferenceRevision]);
 
   return (
     <UserPreferenceContext.Provider

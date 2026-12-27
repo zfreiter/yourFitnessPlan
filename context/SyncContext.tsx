@@ -7,6 +7,7 @@ import { isWorkoutTemplateUploadEnabled } from "@/services/workoutTemplateUpload
 import { useAppInit } from "./AppInitContext";
 import { useAuth } from "./authContext";
 import { profileService } from "@/services/profileService";
+import type { PreferenceStatus } from "@/services/preferenceSync";
 
 type TemplateOutcomes = {templateUpload?: CoordinatedTemplateUpload; templateDownload?: CoordinatedTemplateDownload};
 
@@ -18,6 +19,7 @@ interface SyncContextType extends TemplateOutcomes {
   resetSync: () => Promise<void>;
   refreshWorkouts: () => Promise<{ success: boolean; error?: string } & TemplateOutcomes>;
   workoutRevision: number;
+  preferenceRevision: number;
 
 }
 
@@ -29,6 +31,7 @@ const SyncContext = createContext<SyncContextType>({
   resetSync: async () => {},
   refreshWorkouts: async () => ({ success: false }),
   workoutRevision: 0,
+  preferenceRevision: 0,
 });
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
@@ -38,6 +41,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [profileUserId, setProfileUserId] = useState<string>();
   const [isSyncing, setIsSyncing] = useState(true);
   const [workoutRevision, setWorkoutRevision] = useState(0);
+  const [preferenceRevision, setPreferenceRevision] = useState(0);
+  const [preferenceOutcome, setPreferenceOutcome] = useState<{scope: string; status: PreferenceStatus}>();
   const [error, setError] = useState<string | null>(null);
   const [templateOutcome, setTemplateOutcome] = useState<{scope: string; outcomes: TemplateOutcomes}>();
   const { isDbReady } = useAppInit();
@@ -46,6 +51,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const scopeKey = `${sessionKey}:${user?.id ?? ""}`;
   activeUser.current = user?.id;
   const isProfileSet = !!user && profileUserId === scopeKey;
+  const preferenceStatus = preferenceOutcome?.scope === scopeKey ? preferenceOutcome.status : undefined;
+  const publishPreferences = (status: PreferenceStatus) => {
+    if (!isCurrent() || activeUser.current !== user?.id) return;
+    setPreferenceOutcome({ scope: scopeKey, status });
+    if (status !== "failed") setPreferenceRevision(value => value + 1);
+  };
   const requests = user ? requestsByUser[scopeKey] ?? 0 : 0;
   const isSyncLoading = profileLoading || requests > 0 || isSyncing;
   const changeRequests = (delta: number) => {
@@ -85,8 +96,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     try {
       setError(null);
       const combined = isWorkoutTemplateUploadEnabled()
-        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout)
-        : {workout: await syncService.refreshWorkouts(supabase, requestUser)};
+        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout, publishPreferences)
+        : {workout: await syncService.refreshWorkouts(supabase, requestUser, publishPreferences)};
       if (!current()) return { success: false, error: "User changed" };
       if ("templateUpload" in combined && combined.templateUpload) {
         templates = {templateUpload: combined.templateUpload};
@@ -166,11 +177,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     try {
 
       if (startup && isWorkoutTemplateUploadEnabled()) {
-        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout);
+        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout, publishPreferences);
         if (!current()) return;
         if (templateUpload || templateDownload) setTemplateOutcome({scope: scopeKey, outcomes: {templateUpload, templateDownload}});
         if (!workout.success) throw workout.error;
-      } else await syncService.sync(supabase, requestUser);
+      } else await syncService.sync(supabase, requestUser, startup ? publishPreferences : undefined);
       publishWorkout({success: true});
     } catch (err) {
       console.error("Sync error:", err);
@@ -212,10 +223,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         },
         refreshWorkouts,
         workoutRevision,
+        preferenceRevision,
         ...(templateOutcome?.scope === scopeKey ? templateOutcome.outcomes : undefined),
       }}
     >
       {error && <Text accessibilityRole="alert" style={{ color: "red", textAlign: "center" }}>{error}</Text>}
+      {preferenceStatus === "failed" && <Text accessibilityRole="alert">Preferences could not be synchronized. Local changes are preserved.</Text>}
+      {preferenceStatus === "unresolved" && <Text accessibilityRole="alert">Some older preference changes remain local and need review.</Text>}
       {children}
     </SyncContext.Provider>
   );

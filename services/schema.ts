@@ -28,7 +28,7 @@ export const SCHEMA_STATEMENTS = [
     allow_analytics INTEGER DEFAULT 0 CHECK(allow_analytics IN (0, 1)),
     default_workout_visibility TEXT DEFAULT 'private' CHECK(default_workout_visibility IN ('private', 'shareable')),
     allow_friend_requests INTEGER DEFAULT 0 CHECK(allow_friend_requests IN (0, 1)),
-    who_can_send_workouts TEXT DEFAULT 'everyone' CHECK(who_can_send_workouts IN ('everyone', 'friends', 'none')),
+    who_can_send_workouts TEXT DEFAULT 'friends' CHECK(who_can_send_workouts IN ('everyone', 'friends', 'none')),
     notifications_enabled INTEGER DEFAULT 0 CHECK(notifications_enabled IN (0, 1)),
     email_product_updates INTEGER DEFAULT 0 CHECK(email_product_updates IN (0, 1)),
     email_tips INTEGER DEFAULT 0 CHECK(email_tips IN (0, 1)),

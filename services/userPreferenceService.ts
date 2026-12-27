@@ -4,6 +4,7 @@ import { getDB } from "./database";
 import { withLocalTransaction } from "./localTransaction";
 import { normalizePreferences, preferenceFields, preferencePatch, sqliteValue } from "./preferenceValues";
 import { syncService } from "./syncService";
+import { pendingPreferences } from "./preferenceSync";
 
 async function read(db: SQLiteDatabase, owner: string) {
   const row = await db.getFirstAsync<Record<string, unknown>>(
@@ -38,18 +39,8 @@ export const userPreferenceService = {
       }
 
       // Older saves could enqueue an update even when no local row existed.
-      const pending = await db.getAllAsync<{ data: string }>(
-        `SELECT data FROM sync_queue WHERE user_id = ? AND record_id = ?
-         AND table_name = 'user_preferences' AND operation = 'update'
-         AND synced = 0 ORDER BY id`, [owner, owner],
-      );
-      for (const item of pending) {
-        const payload = JSON.parse(item.data);
-        if (payload.user_id !== owner) throw new Error("Pending preference owner mismatch");
-        for (const key of preferenceFields) {
-          if (payload[key] != null) Object.assign(initial, { [key]: payload[key] });
-        }
-      }
+      const pending = await pendingPreferences(db, owner);
+      Object.assign(initial, pending.recovery);
       const record = normalizePreferences(owner, { ...initial });
       const columns = ["user_id", ...preferenceFields, "created_at", "updated_at"];
       await db.runAsync(
@@ -86,6 +77,7 @@ export const userPreferenceService = {
       if (result.changes !== 1) throw new Error("Preference update affected no row");
       const saved = await persisted(db, owner);
       await syncService.addToSyncQueueInTransaction(db, owner, "user_preferences", owner, "update", {
+        version: 1,
         user_id: owner,
         ...Object.fromEntries(changed.map(key => [key, saved[key]])),
       });

@@ -9,7 +9,7 @@ export const preferenceDefaults: Readonly<Choices> = Object.freeze({
   weight_rounding: "5",
   default_workout_visibility: "private",
   allow_friend_requests: false,
-  who_can_send_workouts: "everyone",
+  who_can_send_workouts: "friends",
   allow_analytics: false,
   notifications_enabled: false,
   email_product_updates: false,

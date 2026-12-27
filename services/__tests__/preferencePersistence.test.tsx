@@ -10,13 +10,15 @@ import { queueOwnedDeletion } from "../ownedDeletion";
 import { registerLocalCreation, claimUpload } from "../uploadLifecycle";
 import { syncService } from "../syncService";
 import { profileService } from "../profileService";
+import { reconcilePreferences } from "../preferenceSync";
 import { preferenceDefaults } from "../preferenceValues";
 import { userPreferenceService as service } from "../userPreferenceService";
 
 const mockAuth = { user: { id: "a" }, sessionKey: 1, isLoading: false };
+let mockPreferenceRevision = 0;
 const mockRemote = jest.fn();
 jest.mock("@/context/authContext", () => ({ useAuth: () => mockAuth }));
-jest.mock("@/context/SyncContext", () => ({ useSync: () => ({ isProfileSet: true }) }));
+jest.mock("@/context/SyncContext", () => ({ useSync: () => ({ isProfileSet: true, preferenceRevision: mockPreferenceRevision }) }));
 jest.mock("@/lib/supabaseClient", () => ({
   supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mockRemote, single: mockRemote }) }) }) },
 }));
@@ -49,6 +51,7 @@ async function mount() {
 
 beforeEach(() => {
   mockAuth.user.id = "a";
+  mockPreferenceRevision = 0;
   mockRemote.mockReset().mockResolvedValue({ data: null, error: null });
   sqlite = new DatabaseSync(":memory:");
   SCHEMA_STATEMENTS.forEach(sql => sqlite.exec(sql));
@@ -77,7 +80,7 @@ afterEach(() => {
 
 it("caches all remote fields once, preserves metadata and never queues reads", async () => {
   expect(await service.getUserPreferences("a")).toBeNull();
-  mockRemote.mockResolvedValue({ data: remote });
+  await cache(remote);
   await mount();
   expect(context.userPreferences).toEqual(remote);
   expect(await cache()).toEqual(remote);
@@ -85,12 +88,9 @@ it("caches all remote fields once, preserves metadata and never queues reads", a
   expect(queue()).toEqual([]);
 });
 
-it.each(["absent", "offline", "server"])("initializes canonical defaults when %s", async reason => {
-  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-  if (reason === "offline") mockRemote.mockRejectedValue(new Error("offline"));
-  if (reason === "server") mockRemote.mockResolvedValue({ error: { code: "500" } });
+it("initializes canonical defaults locally without starting a second remote request", async () => {
   await mount();
-  expect(warn.mock.calls.some(([message]) => String(message).includes("Remote preferences"))).toBe(reason !== "absent");
+  expect(mockRemote).not.toHaveBeenCalled();
   expect(context.userPreferences).toMatchObject({ ...preferenceDefaults, user_id: "a" });
   expect(await service.getUserPreferences("a")).toEqual(context.userPreferences);
   expect(queue()).toEqual([]);
@@ -137,7 +137,7 @@ it("persists full and partial updates and queues only changed booleans with the 
   expect(await save({ email_tips: false })).toEqual(saved);
   expect(queue()).toHaveLength(2);
   expect(queue()[1]).toMatchObject({ user_id: "a", record_id: "a", operation: "update", table_name: "user_preferences", synced: 0 });
-  expect(JSON.parse(queue()[1].data)).toEqual({ user_id: "a", email_tips: false });
+  expect(JSON.parse(queue()[1].data)).toEqual({ version: 1, user_id: "a", email_tips: false });
   expect(sqlite.prepare("SELECT email_tips,allow_analytics FROM user_preferences").get()).toEqual({ email_tips: 0, allow_analytics: 1 });
 });
 
@@ -169,29 +169,31 @@ it.each(["BEFORE UPDATE ON user_preferences BEGIN SELECT RAISE(IGNORE)",
 });
 
 it("publishes the complete committed record and ignores a late hydration", async () => {
-  let resolve!: (value: any) => void;
-  mockRemote.mockReturnValue(new Promise(done => { resolve = done; }));
-  await mount();
   await cache(remote);
+  await mount();
+  let resolve!: (value: any) => void;
+  jest.spyOn(service, "getUserPreferences").mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  mockPreferenceRevision++;
+  await act(async () => tree!.update(view() as any));
   await act(async () => {
     expect(await context.updateUserPreferences({ user_id: "a", theme: "light" })).toBe("saved");
   });
   const saved = await service.getUserPreferences("a");
   expect(saved?.updated_at).not.toBe(remote.updated_at);
   expect(saved?.created_at).toBe(remote.created_at);
-  await act(async () => { resolve({ data: remote }); });
+  await act(async () => { resolve(remote); });
   expect(context.userPreferences).toEqual(saved);
   expect(queue()).toHaveLength(1);
 });
 
-it("discards a delayed remote response after switching accounts", async () => {
+it("discards a delayed local read after switching accounts", async () => {
   let resolve!: (value: any) => void;
-  mockRemote.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  jest.spyOn(service, "getUserPreferences").mockReturnValueOnce(new Promise(done => { resolve = done; }));
   await mount();
   mockAuth.user.id = "b";
   mockAuth.sessionKey++;
   await act(async () => { tree!.update(view() as any); });
-  await act(async () => { resolve({ data: remote }); });
+  await act(async () => { resolve(remote); });
   expect(context.userPreferences?.user_id).toBe("b");
   expect(await service.getUserPreferences("a")).toBeNull();
 });
@@ -356,4 +358,272 @@ it("distinguishes a committed save after a session change without retrying", asy
   expect(context.userPreferences?.user_id).toBe("b");
   expect((await service.getUserPreferences("a"))?.email_tips).toBe(false);
   expect(queue()).toHaveLength(1);
+});
+
+describe("coordinated preference reconciliation", () => {
+  const request = jest.fn();
+  const getUser = jest.fn();
+  const workoutRead = jest.fn();
+  const workoutWrite = jest.fn();
+  const client: any = {
+    auth: { getUser },
+    from(table: string) {
+      if (table === "workouts") {
+        const query = { select: () => query, eq: () => query, order: () => query, range: workoutRead,
+          update: (data: object) => ({ eq: () => workoutWrite(data) }) };
+        return query;
+      }
+      if (table !== "user_preferences") throw new Error(table);
+      return {
+        select: () => ({ eq: (key: string, owner: string) => request("read", key, owner) }),
+        update: (patch: object) => ({ eq: (key: string, owner: string) => ({
+          select: () => request("update", patch, key, owner),
+        }) }),
+        upsert: (data: object, options: object) => ({ select: () => request("initialize", data, options) }),
+      };
+    },
+  };
+  const reconcile = () => reconcilePreferences(client, "a", () => {});
+  const row = (patch = {}) => ({ data: [{ ...remote, ...patch }] });
+  const enqueue = (payload: object) => syncService.addToSyncQueue("a", "user_preferences", "a", "update", payload);
+  beforeEach(() => {
+    request.mockReset().mockResolvedValue(row());
+    getUser.mockReset().mockResolvedValue({ data: { user: { id: "a" } } });
+    workoutRead.mockReset().mockResolvedValue({ data: [] });
+    workoutWrite.mockReset().mockResolvedValue({ error: null });
+    jest.spyOn(syncService, "isOnline").mockResolvedValue(true);
+    syncService.setAuthenticatedUser("a");
+  });
+
+  it("uses friends on new installs and explicitly supplies it on old installs without changing saved everyone", async () => {
+    sqlite.exec("INSERT INTO user_preferences(user_id) VALUES ('a')");
+    expect((await service.getUserPreferences("a"))?.who_can_send_workouts).toBe("friends");
+    sqlite.exec("DROP TABLE user_preferences");
+    sqlite.exec(SCHEMA_STATEMENTS.find(sql => sql.includes("EXISTS user_preferences"))!.replace("DEFAULT 'friends'", "DEFAULT 'everyone'"));
+    sqlite.exec("INSERT INTO user_preferences(user_id) VALUES ('b')");
+    expect(await cache()).toMatchObject({ ...preferenceDefaults, who_can_send_workouts: "friends" });
+    expect(await service.cacheUserPreferences("b", null, current)).toMatchObject({ who_can_send_workouts: "everyone" });
+    expect(queue()).toEqual([]);
+  });
+
+  it("hydrates offline then publishes one startup read and one manual read without echo writes", async () => {
+    const publish = jest.fn(() => { mockPreferenceRevision++; });
+    jest.mocked(syncService.isOnline).mockResolvedValueOnce(false);
+    await mount();
+    await syncService.sync(client, "a", publish);
+    expect(request).not.toHaveBeenCalled();
+    expect(context.userPreferences).toMatchObject(preferenceDefaults);
+    await syncService.sync(client, "a", publish);
+    expect(publish).toHaveBeenCalledWith("synced");
+    await act(async () => tree!.update(view() as any));
+    expect(context.userPreferences).toEqual(remote);
+    request.mockResolvedValueOnce(row({ theme: "light" }));
+    expect(await syncService.refreshWorkouts(client, "a", publish)).toEqual({ success: true });
+    await act(async () => tree!.update(view() as any));
+    expect(context.userPreferences?.theme).toBe("light");
+    expect(request.mock.calls).toEqual([["read", "user_id", "a"], ["read", "user_id", "a"]]);
+    expect(queue()).toEqual([]);
+    expect(mockRemote).not.toHaveBeenCalled();
+  });
+
+  it("reads once on a fresh install and performs no write on an identical pull", async () => {
+    await reconcile();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await service.getUserPreferences("a")).toEqual(remote);
+    sqlite.exec("CREATE TRIGGER no_update BEFORE UPDATE ON user_preferences BEGIN SELECT RAISE(ABORT,'unexpected'); END");
+    await expect(reconcile()).resolves.toBe("synced");
+  });
+
+  it("combines versioned edits by ID including false, skipping other owners", async () => {
+    await cache();
+    await save({ rm_formula: "brzycki" });
+    await save({ email_tips: true });
+    await save({ email_tips: false, default_workout_visibility: "shareable" });
+    sqlite.exec("UPDATE sync_queue SET created_at='2099-01-01' WHERE id=2");
+    await syncService.addToSyncQueue("b", "user_preferences", "b", "update", { user_id: "b", theme: "dark" });
+    expect(request).not.toHaveBeenCalled();
+    const patch = { rm_formula: "brzycki", email_tips: false, default_workout_visibility: "shareable" };
+    request.mockResolvedValueOnce(row(patch));
+    await reconcile();
+    expect(request.mock.calls).toEqual([["update", patch, "user_id", "a"]]);
+    expect(queue().map((item: { synced: number }) => item.synced)).toEqual([1, 1, 1, 0]);
+    expect(await service.getUserPreferences("a")).toEqual({ ...remote, ...patch });
+  });
+
+  it.each([
+    { email_tips: false },
+    { email_tips: false, theme: "light" },
+    Object.fromEntries(Object.entries(preferenceDefaults).filter(([key]) => key !== "unit_system")),
+    preferenceDefaults,
+  ])("defers unversioned snapshot %# without uploading or replacing local values", async fields => {
+    const local = await cache();
+    await enqueue({ user_id: "a", ...fields });
+    const before = queue();
+    await expect(reconcile()).resolves.toBe("unresolved");
+    expect(request.mock.calls).toEqual([["read", "user_id", "a"]]);
+    expect(queue()).toEqual(before);
+    expect(await service.getUserPreferences("a")).toEqual(local);
+  });
+
+  it("uploads only a newer versioned false and never replays the deferred true", async () => {
+    await cache({ user_id: "a", email_tips: true });
+    await enqueue({ user_id: "a", email_tips: true, allow_analytics: false });
+    const deferred = queue()[0];
+    const saved = await save({ email_tips: false });
+    request.mockResolvedValueOnce(row({ email_tips: false }));
+    await expect(reconcile()).resolves.toBe("unresolved");
+    await expect(reconcile()).resolves.toBe("unresolved");
+    expect(request.mock.calls).toEqual([
+      ["update", { email_tips: false }, "user_id", "a"],
+      ["read", "user_id", "a"],
+    ]);
+    expect(queue()).toEqual([deferred, expect.objectContaining({ synced: 1 })]);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+  });
+
+  it("holds ambiguous legacy snapshots while newer explicit edits and workout uploads progress", async () => {
+    await cache();
+    await enqueue({ user_id: "a", ...preferenceDefaults });
+    await save({ theme: "dark" });
+    sqlite.exec("INSERT INTO workouts(id,user_id,name,scheduled_datetime) VALUES ('w','a','A','2026-01-01')");
+    await syncService.addToSyncQueue("a", "workouts", "w", "update", { id: "w", user_id: "a", name: "A" });
+    const publish = jest.fn();
+    await syncService.sync(client, "a", publish);
+    expect(publish).toHaveBeenCalledWith("unresolved");
+    expect(request.mock.calls).toEqual([["update", { theme: "dark" }, "user_id", "a"]]);
+    expect(workoutWrite).toHaveBeenCalledTimes(1);
+    expect(queue().map((item: { synced: number }) => item.synced)).toEqual([0, 1, 1]);
+    await expect(reconcile()).resolves.toBe("unresolved");
+    expect(request.mock.calls[1]).toEqual(["read", "user_id", "a"]);
+    expect(await service.getUserPreferences("a")).toMatchObject({ ...preferenceDefaults, theme: "dark" });
+  });
+
+  it.each([false, true])("preserves a newer same-field edit during a request (upload: %s)", async uploading => {
+    await cache();
+    if (uploading) await save({ theme: "dark" });
+    request.mockImplementationOnce(async () => {
+      await save({ theme: uploading ? "light" : "dark" });
+      return row({ theme: uploading ? "dark" : "light" });
+    });
+    await reconcile();
+    expect(queue().map((item: { synced: number }) => item.synced)).toEqual(uploading ? [1, 0] : [0]);
+    expect(await service.getUserPreferences("a")).toMatchObject({ theme: uploading ? "light" : "dark", unit_system: "metric" });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([row({ user_id: "b" }), row({ theme: null }), row({ theme: "light" }), row({ email_tips: 1 }),
+    row({ unit_system: "bad" }), row({ unknown: true }), { data: [remote, remote] }, { data: null }, { error: { code: "42501" } },
+    { error: { code: "401" } }])("rejects unconfirmed response %# and preserves pending edits", async result => {
+    await cache();
+    const saved = await save({ theme: "dark" });
+    request.mockResolvedValueOnce(result);
+    await expect(reconcile()).rejects.toBeDefined();
+    expect(queue()[0].synced).toBe(0);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not acknowledge a zero-row update when a record is visible", async () => {
+    await cache();
+    await save({ theme: "dark" });
+    request.mockResolvedValueOnce({ data: [] });
+    await expect(reconcile()).rejects.toThrow(/no row/);
+    expect(queue()[0].synced).toBe(0);
+    expect(request.mock.calls.map(call => call[0])).toEqual(["update", "read"]);
+  });
+
+  it("requires confirmed authentication before initializing", async () => {
+    request.mockResolvedValueOnce({ data: [] });
+    getUser.mockResolvedValueOnce({ data: { user: { id: "b" } } });
+    await expect(reconcile()).rejects.toThrow(/owner/);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("initializes a missing remote row from canonical defaults without uploading cached values", async () => {
+    await cache(remote);
+    request.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce(row(preferenceDefaults));
+    await reconcile();
+    expect(request.mock.calls).toEqual([
+      ["read", "user_id", "a"],
+      ["initialize", { user_id: "a", ...preferenceDefaults }, { onConflict: "user_id", ignoreDuplicates: true }],
+    ]);
+    expect(getUser).toHaveBeenCalledTimes(1);
+    expect(queue()).toEqual([]);
+  });
+
+  it("keeps a patch pending if conflict-safe initialization cannot confirm visibility", async () => {
+    await cache();
+    const saved = await save({ theme: "dark" });
+    request.mockResolvedValue({ data: [] });
+    await expect(reconcile()).rejects.toThrow(/unconfirmed/);
+    expect(queue()[0].synced).toBe(0);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+  });
+
+  it("rolls back earlier acknowledgments when a captured payload changes in flight", async () => {
+    await cache();
+    await save({ theme: "dark" });
+    const saved = await save({ unit_system: "metric" });
+    request.mockImplementationOnce(() => {
+      sqlite.exec("UPDATE sync_queue SET data='{}' WHERE id=2");
+      return row();
+    });
+    await expect(reconcile()).rejects.toThrow(/queue changed/);
+    expect(queue().every((item: {synced: number}) => !item.synced)).toBe(true);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+  });
+
+  it.each([false, true])("initializes only when missing with conflict protection (race: %s)", async race => {
+    await cache();
+    await save({ theme: "dark" });
+    const initial = { ...preferenceDefaults, user_id: "a", theme: "dark" };
+    request.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce(race ? { data: [] } : row(initial));
+    await reconcile();
+    expect(request.mock.calls[2]).toEqual(["initialize", initial, { onConflict: "user_id", ignoreDuplicates: true }]);
+    expect(request).toHaveBeenCalledTimes(race ? 5 : 3);
+    if (race) expect(request.mock.calls[4]).toEqual(["update", { theme: "dark" }, "user_id", "a"]);
+    expect(queue()[0].synced).toBe(1);
+    expect((await service.getUserPreferences("a"))?.unit_system).toBe(race ? "metric" : "us");
+  });
+
+  it("rolls back acknowledgment on merge failure", async () => {
+    await cache();
+    const saved = await save({ theme: "dark" });
+    sqlite.exec("CREATE TRIGGER fail BEFORE UPDATE ON user_preferences BEGIN SELECT RAISE(ABORT,'failed'); END");
+    await expect(reconcile()).rejects.toThrow();
+    expect(queue()[0].synced).toBe(0);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+  });
+
+  it("reports a network failure separately from workout success", async () => {
+    await cache();
+    await save({ theme: "dark" });
+    request.mockRejectedValueOnce(new Error("offline"));
+    const publish = jest.fn();
+    await syncService.sync(client, "a", publish);
+    expect(publish).toHaveBeenCalledWith("failed");
+    expect(queue()[0].synced).toBe(0);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("serializes overlapping startup and refresh with no duplicate upload", async () => {
+    await cache();
+    await save({ theme: "dark" });
+    const publish = jest.fn();
+    await Promise.all([syncService.sync(client, "a", publish), syncService.refreshWorkouts(client, "a", publish)]);
+    expect(request.mock.calls.map(call => call[0])).toEqual(["update", "read"]);
+    expect(publish.mock.calls).toEqual([["synced"], ["synced"]]);
+  });
+
+  it.each([null, "b"])("rejects stale responses after changing owner to %s", async owner => {
+    await cache();
+    const saved = await save({ theme: "dark" });
+    request.mockImplementationOnce(() => { syncService.setAuthenticatedUser(owner); return row(); });
+    const publish = jest.fn();
+    await expect(syncService.sync(client, "a", publish)).rejects.toThrow();
+    expect(publish).not.toHaveBeenCalled();
+    expect(queue()[0].synced).toBe(0);
+    expect(await service.getUserPreferences("a")).toEqual(saved);
+  });
 });

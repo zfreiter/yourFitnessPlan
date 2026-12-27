@@ -126,6 +126,27 @@ it("keeps startup loading active when the initial online event arrives", async (
   expect(sync.isSyncing).toBe(false); expect(sync.isSyncLoading).toBe(false);
 });
 
+it("publishes preference outcomes only for startup and manual refresh in the current account", async () => {
+  await mount();
+  const startup = jest.mocked(syncService.sync).mock.calls[0][2]!;
+  act(() => startup("unresolved"));
+  expect(sync.preferenceRevision).toBe(1);
+  expect(tree.root.findAllByType("Text" as any).some(node => String(node.props.children).includes("need review"))).toBe(true);
+  await act(async () => { await sync.resetSync(); });
+  expect(jest.mocked(syncService.sync).mock.calls[1][2]).toBeUndefined();
+  jest.mocked(syncService.refreshWorkouts).mockResolvedValueOnce({success: true});
+  await act(async () => { await sync.refreshWorkouts(); });
+  const manual = jest.mocked(syncService.refreshWorkouts).mock.calls[0][2]!;
+  act(() => manual("synced"));
+  expect(sync.preferenceRevision).toBe(2);
+  mockUser.id = "other";
+  try {
+    await act(async () => { tree.update(<Providers />); });
+    act(() => manual("synced"));
+    expect(sync.preferenceRevision).toBe(2);
+  } finally { mockUser.id = "user"; }
+});
+
 it("does not let stale refresh or startup callbacks request sync after switching accounts", async () => {
   await mount();
   const oldRefresh = sync.refreshWorkouts, oldReset = sync.resetSync;
@@ -159,6 +180,7 @@ it("uses the enabled startup and Settings paths and keeps template failure separ
     });
     await mount();
     expect(syncService.syncOnStartup).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(syncService.syncOnStartup).mock.calls[0][4]).toEqual(expect.any(Function));
     expect(syncService.sync).not.toHaveBeenCalled();
     expect(sync.templateUpload).toEqual(templateUpload);
 
@@ -179,6 +201,7 @@ it("uses the enabled startup and Settings paths and keeps template failure separ
     await act(async () => { finishTemplates(); expect(await refresh).toEqual({success: true, templateUpload: completedUpload, templateDownload}); });
     expect(sync.templateDownload).toEqual(templateDownload);
     expect(syncService.refreshFromSettings).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(syncService.refreshFromSettings).mock.calls[0][4]).toEqual(expect.any(Function));
     expect(syncService.refreshWorkouts).not.toHaveBeenCalled();
     expect(sync.workoutRevision).toBe(priorRevision + 1);
     expect(tree.root.findAllByType("Text" as any).some(node => node.props.accessibilityRole === "alert")).toBe(false);
