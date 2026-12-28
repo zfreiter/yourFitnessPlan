@@ -7,81 +7,98 @@ import {
   StyleSheet,
 } from "react-native";
 import { useColorTheme } from "@/context/colorThemeContext";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import Toast from "react-native-toast-message";
 import { useForm, Controller } from "react-hook-form";
-import type { ProfileUpdate, ProfileInterface } from "@/types/interfaces/types";
+import { useSessionLifetime } from "@/hooks/useSessionLifetime";
+import { useAuth } from "@/context/authContext";
+import type { ProfilePatch } from "@/services/profileSync";
+import type { ProfileInterface } from "@/types/interfaces/types";
 import { useProfile } from "@/context/profileContext";
 
-// Preserve the creation timestamp carried through the profile form on save.
-type ProfileFormData = ProfileUpdate & Pick<ProfileInterface, "created_at">;
+function formValues(profile: ProfileInterface) {
+  const [first_name, ...rest] = (profile.full_name ?? "").trim().split(/\s+/);
+  return {
+    first_name, last_name: rest.join(" "), username: profile.username ?? "",
+    age: profile.age?.toString() ?? "",
+    current_height: profile.current_height?.toString() ?? "",
+    current_weight: profile.current_weight?.toString() ?? "",
+  };
+}
+
+type ProfileForm = ReturnType<typeof formValues>;
+
+function changes(before: ProfileForm, data: ProfileForm) {
+  const patch: ProfilePatch = {};
+  const name = (values: ProfileForm) => [values.first_name.trim(), values.last_name.trim()].filter(Boolean).join(" ");
+  if (name(data) !== name(before)) patch.full_name = name(data) || null;
+  if (data.username.trim() !== before.username.trim()) patch.username = data.username.trim() || null;
+  for (const key of ["age", "current_height", "current_weight"] as const) {
+    const number = (value: string) => value.trim() ? Number(value) : null;
+    if (number(data[key]) !== number(before[key])) patch[key] = number(data[key]);
+  }
+  return patch;
+}
 
 export default function Profile() {
-  const { profile, updateProfile } = useProfile();
+  const { profile, isLoading } = useProfile();
+  const { sessionKey, user } = useAuth();
+  if (isLoading || !profile || profile.id !== user?.id) {
+    return <Text>{isLoading ? "Loading profile…" : "Profile unavailable."}</Text>;
+  }
+  return <ProfileEditor key={JSON.stringify([sessionKey, profile.id])} profile={profile} />;
+}
+
+function ProfileEditor({ profile }: { profile: ProfileInterface }) {
+  const { updateProfile } = useProfile();
   const { theme } = useColorTheme();
+  const isCurrent = useSessionLifetime();
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const saving = useRef(false);
+  const published = useRef(profile);
+  const baseline = useRef(formValues(profile));
+  const { control, getValues, watch, reset } = useForm<ProfileForm>({ defaultValues: baseline.current });
+  const canSave = !isSaving && Object.keys(changes(baseline.current, watch())).length > 0;
 
-  const {
-    control,
-    handleSubmit,
-    reset,
-    formState: { isDirty },
-  } = useForm<ProfileFormData>({
-    defaultValues: {
-      id: profile?.id,
-      age: profile?.age || null,
-      current_height: profile?.current_height,
-      current_weight: profile?.current_weight,
-      first_name: profile?.full_name?.split(" ")[0] || "",
-      last_name: profile?.full_name?.split(" ")[1] || "",
-      username: profile?.username || "",
-      avatar_url: profile?.avatar_url || "",
-      created_at: profile?.created_at,
-    },
-  });
+  function rebase(next: ProfileInterface, previous: ProfileForm) {
+    const current = getValues();
+    const defaults = formValues(next);
+    baseline.current = defaults;
+    const merged = { ...defaults };
+    for (const key of Object.keys(current) as (keyof ProfileForm)[]) {
+      if (current[key] !== previous[key]) merged[key] = current[key];
+    }
+    reset(merged);
+  }
 
-  const onSubmit = async (data: ProfileFormData) => {
+  useLayoutEffect(() => {
+    if (isSaving || published.current === profile) return;
+    published.current = profile;
+    rebase(profile, baseline.current);
+  }, [profile, isSaving]);
+
+  const onSubmit = async () => {
+    if (saving.current || !isCurrent()) return;
+    const data = getValues();
+    const patch = changes(baseline.current, data);
+    if (!Object.keys(patch).length) return;
+    saving.current = true;
     setIsSaving(true);
     try {
-      const updatedUser: ProfileInterface = {
-        id: data.id,
-        age: data.age,
-        current_height: data.current_height,
-        current_weight: data.current_weight,
-        full_name: `${data.first_name} ${data.last_name}`.trim(),
-        username: data.username || null,
-        avatar_url: data.avatar_url || null,
-        created_at: data.created_at,
-        updated_at: new Date().toISOString(),
-      };
-      const response = await updateProfile(updatedUser);
-      if (response === false) {
-        Toast.show({
-          type: "error",
-          text1: "Error",
-          text2: "Failed to save. Please try again.",
-          position: "top",
-        });
+      const saved = await updateProfile(patch);
+      if (!isCurrent()) return;
+      if (!saved) {
+        Toast.show({ type: "error", text1: "Error", text2: "Failed to save. Please try again.", position: "top" });
         return;
       }
-      reset(data);
-
-      Toast.show({
-        type: "success",
-        text1: "Saved",
-        text2: "Profile updated successfully.",
-        position: "top",
-      });
+      rebase(saved, data);
+      Toast.show({ type: "success", text1: "Saved", text2: "Profile updated successfully.", position: "top" });
     } catch {
-      Toast.show({
-        type: "error",
-        text1: "Error",
-        text2: "An unexpected error occurred.",
-        position: "top",
-      });
+      if (isCurrent()) Toast.show({ type: "error", text1: "Error", text2: "An unexpected error occurred.", position: "top" });
     } finally {
-      setIsSaving(false);
+      saving.current = false;
+      if (isCurrent()) setIsSaving(false);
     }
   };
 
@@ -110,21 +127,18 @@ export default function Profile() {
       label: "AGE",
       placeholder: "Age...",
       keyboard: "number-pad",
-      numeric: true,
     },
     {
       name: "current_height",
       label: "HEIGHT",
       placeholder: "Height...",
       keyboard: "decimal-pad",
-      float: true,
     },
     {
       name: "current_weight",
       label: "WEIGHT",
       placeholder: "Weight...",
       keyboard: "decimal-pad",
-      float: true,
     },
   ] as const;
 
@@ -148,7 +162,7 @@ export default function Profile() {
               {field.label}
             </Text>
             <Controller
-              name={field.name as keyof ProfileUpdate}
+              name={field.name}
               control={control}
               render={({ field: { onChange, onBlur, value } }) => (
                 <MetricInput unit={field.name === "current_weight" ? "weight" : field.name}
@@ -162,14 +176,7 @@ export default function Profile() {
                     setFocusedField(null);
                     onBlur();
                   }}
-                  onChangeText={(text) => {
-                    if (field.name === "current_weight") onChange(text ? Number(text) : null);
-                    else if ((field as any).float)
-                      onChange(text ? parseFloat(text) : 0);
-                    else if ((field as any).numeric)
-                      onChange(text ? parseInt(text) : null);
-                    else onChange(text.trim());
-                  }}
+                  onChangeText={onChange}
                   style={[
                     styles.input,
                     {
@@ -188,18 +195,20 @@ export default function Profile() {
         ))}
 
         <TouchableOpacity
-          onPress={handleSubmit(onSubmit)}
+          onPress={onSubmit}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canSave, busy: isSaving }}
           style={[
             styles.saveButton,
             {
-              backgroundColor: isDirty
+              backgroundColor: canSave
                 ? theme.color.accentStrong
                 : theme.color.surface,
               borderColor: theme.color.border,
-              opacity: isDirty ? 1 : 0.5,
+              opacity: canSave ? 1 : 0.5,
             },
           ]}
-          disabled={!isDirty}
+          disabled={!canSave}
         >
           <Text
             style={[styles.saveButtonText, { color: theme.color.textPrimary }]}

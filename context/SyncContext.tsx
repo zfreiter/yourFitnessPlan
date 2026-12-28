@@ -7,6 +7,7 @@ import { isWorkoutTemplateUploadEnabled } from "@/services/workoutTemplateUpload
 import { useAppInit } from "./AppInitContext";
 import { useAuth } from "./authContext";
 import { profileService } from "@/services/profileService";
+import type { ProfileStatus } from "@/services/profileSync";
 import type { PreferenceStatus } from "@/services/preferenceSync";
 
 type TemplateOutcomes = {templateUpload?: CoordinatedTemplateUpload; templateDownload?: CoordinatedTemplateDownload};
@@ -20,6 +21,7 @@ interface SyncContextType extends TemplateOutcomes {
   refreshWorkouts: () => Promise<{ success: boolean; error?: string } & TemplateOutcomes>;
   workoutRevision: number;
   preferenceRevision: number;
+  profileRevision: number;
 
 }
 
@@ -32,6 +34,7 @@ const SyncContext = createContext<SyncContextType>({
   refreshWorkouts: async () => ({ success: false }),
   workoutRevision: 0,
   preferenceRevision: 0,
+  profileRevision: 0,
 });
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
@@ -41,16 +44,25 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [profileUserId, setProfileUserId] = useState<string>();
   const [isSyncing, setIsSyncing] = useState(true);
   const [workoutRevision, setWorkoutRevision] = useState(0);
+  const [profileRevision, setProfileRevision] = useState(0);
+  const [profileOutcome, setProfileOutcome] = useState<{scope: string; status: ProfileStatus}>();
+  const hydratedScope = useRef<string | undefined>(undefined);
   const [preferenceRevision, setPreferenceRevision] = useState(0);
   const [preferenceOutcome, setPreferenceOutcome] = useState<{scope: string; status: PreferenceStatus}>();
   const [error, setError] = useState<string | null>(null);
   const [templateOutcome, setTemplateOutcome] = useState<{scope: string; outcomes: TemplateOutcomes}>();
   const { isDbReady } = useAppInit();
-  const { user, sessionKey } = useAuth();
+  const { user, sessionKey, isCurrentSession } = useAuth();
   const isCurrent = useSessionLifetime();
   const scopeKey = `${sessionKey}:${user?.id ?? ""}`;
   activeUser.current = user?.id;
   const isProfileSet = !!user && profileUserId === scopeKey;
+  const profileStatus = profileOutcome?.scope === scopeKey ? profileOutcome.status : undefined;
+  const publishProfile = (status: ProfileStatus) => {
+    if (!isCurrent() || activeUser.current !== user?.id) return;
+    setProfileOutcome({ scope: scopeKey, status });
+    if (status !== "failed") setProfileRevision(value => value + 1);
+  };
   const preferenceStatus = preferenceOutcome?.scope === scopeKey ? preferenceOutcome.status : undefined;
   const publishPreferences = (status: PreferenceStatus) => {
     if (!isCurrent() || activeUser.current !== user?.id) return;
@@ -96,8 +108,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     try {
       setError(null);
       const combined = isWorkoutTemplateUploadEnabled()
-        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout, publishPreferences)
-        : {workout: await syncService.refreshWorkouts(supabase, requestUser, publishPreferences)};
+        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout, publishPreferences, publishProfile)
+        : {workout: await syncService.refreshWorkouts(supabase, requestUser, publishPreferences, publishProfile)};
       if (!current()) return { success: false, error: "User changed" };
       if ("templateUpload" in combined && combined.templateUpload) {
         templates = {templateUpload: combined.templateUpload};
@@ -125,7 +137,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
     const requestUser = user.id;
     try {
-      const profile = await profileService.getProfile(user.id);
+      hydratedScope.current = undefined;
+      const profile = await profileService.getProfile(requestUser, id => isCurrent() && isCurrentSession(id, sessionKey));
 
       if (!isCurrent() || activeUser.current !== requestUser) return;
       if (profile) {
@@ -134,12 +147,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         console.log(
           "No profile found for user, getting profile from Supabase...",
         );
-        const data = await profileService.fetchAndCacheProfile(user.id);
+        const ready = await syncService.hydrateProfile(supabase, requestUser, publishProfile);
         if (!isCurrent() || activeUser.current !== requestUser) return;
-        if (data) {
+        if (ready) {
+          hydratedScope.current = scopeKey;
           setProfileUserId(scopeKey);
         } else {
-          console.log("No profile found for user in Supabase either");
+          console.log("Profile hydration unavailable");
         }
       }
     } catch (err) {
@@ -176,12 +190,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
     try {
 
+      const profile = startup && hydratedScope.current !== scopeKey ? publishProfile : undefined;
       if (startup && isWorkoutTemplateUploadEnabled()) {
-        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout, publishPreferences);
+        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout, publishPreferences, profile);
         if (!current()) return;
         if (templateUpload || templateDownload) setTemplateOutcome({scope: scopeKey, outcomes: {templateUpload, templateDownload}});
         if (!workout.success) throw workout.error;
-      } else await syncService.sync(supabase, requestUser, startup ? publishPreferences : undefined);
+      } else await syncService.sync(supabase, requestUser, startup ? publishPreferences : undefined, profile);
       publishWorkout({success: true});
     } catch (err) {
       console.error("Sync error:", err);
@@ -224,10 +239,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         refreshWorkouts,
         workoutRevision,
         preferenceRevision,
+        profileRevision,
         ...(templateOutcome?.scope === scopeKey ? templateOutcome.outcomes : undefined),
       }}
     >
       {error && <Text accessibilityRole="alert" style={{ color: "red", textAlign: "center" }}>{error}</Text>}
+      {profileStatus === "failed" && <Text accessibilityRole="alert">Profile sync failed. Local edits are preserved.</Text>}
+      {profileStatus === "unresolved" && <Text accessibilityRole="alert">Older profile changes remain local and need review.</Text>}
       {preferenceStatus === "failed" && <Text accessibilityRole="alert">Preferences could not be synchronized. Local changes are preserved.</Text>}
       {preferenceStatus === "unresolved" && <Text accessibilityRole="alert">Some older preference changes remain local and need review.</Text>}
       {children}

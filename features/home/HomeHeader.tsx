@@ -14,7 +14,7 @@ export default function HomeHeader() {
       {/* Greeting */}
       <Text style={[styles.greeting, { color: theme.color.textPrimary }]}>
         {getCurrentGreetingForCurrentTime()},{"\n"}
-        {user?.full_name.split(" ")[0]}!
+        {user?.full_name?.split(" ")[0]}!
       </Text>
 
       {/* Stats card */}

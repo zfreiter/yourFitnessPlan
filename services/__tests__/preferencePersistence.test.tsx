@@ -200,10 +200,15 @@ it("discards a delayed local read after switching accounts", async () => {
 
 describe("profile cache", () => {
   const profile = {
-    id: "a", full_name: "Alex Updated", username: "alex", avatar_url: "avatar.jpg",
+    id: "a", gender: null, full_name: "Alex Updated", username: "alex", avatar_url: "avatar.jpg",
     age: 33, current_weight: 72.25, current_height: 172,
     created_at: "2024-01-01T12:00:00Z", updated_at: "2026-04-02T10:00:00Z",
   };
+  function hydrate(row: {id: string}, error?: Error) {
+    syncService.setAuthenticatedUser(row.id);
+    const client: any = { from: () => ({ select: () => ({ eq: () => ({ data: [row], error }) }) }) };
+    return syncService.hydrateProfile(client, row.id, jest.fn());
+  }
   const tables = [
     "user_preferences", "training_max_history", "weight_history", "workouts",
     "workout_exercises", "exercise_sets", "circuit_rounds", "cardio_entries", "cardio_intervals",
@@ -218,6 +223,7 @@ describe("profile cache", () => {
   }
 
   beforeEach(() => {
+    jest.spyOn(syncService, "isOnline").mockResolvedValue(true);
     WORKOUT_TEMPLATE_SCHEMA_STATEMENTS.forEach(sql => sqlite.exec(sql));
     sqlite.exec(`
       UPDATE profiles SET full_name='Original', email='a@example.org', gender='other' WHERE id='a';
@@ -225,7 +231,7 @@ describe("profile cache", () => {
     `);
   });
 
-  async function seed(id: "a" | "b") {
+  async function seed(id: "a" | "b", legacy = false) {
     await service.cacheUserPreferences(id, { ...remote, user_id: id }, current);
     await service.updateUserPreferences(id, { user_id: id, email_tips: false }, current);
     sqlite.exec(`
@@ -259,7 +265,7 @@ describe("profile cache", () => {
       }
       await syncService.addToSyncQueueInTransaction(db, id, "workouts", id + "-gym", "update",
         { id: id + "-gym", name: "Edited circuit" });
-      await syncService.addToSyncQueueInTransaction(db, id, "profiles", id, "update",
+      if (legacy) await syncService.addToSyncQueueInTransaction(db, id, "profiles", id, "update",
         { id, full_name: "Original" });
       await queueOwnedDeletion(db, id, "workouts", id + "-old");
       await db.runAsync("DELETE FROM workouts WHERE id=?", [id + "-old"]);
@@ -271,23 +277,23 @@ describe("profile cache", () => {
   }
 
   it("preserves every dependent row and pending offline operation on recache", async () => {
-    await seed("a");
+    await seed("a", true);
     const before = snapshot();
     expect(tables.map(table => before[table].length)).toEqual([1,1,1,3,3,4,1,1,1]);
     expect(before.sync_queue).toHaveLength(10);
     const original = parent();
     const sync = jest.spyOn(syncService, "sync");
-    expect(await profileService.cacheProfile(profile)).toBe(true);
+    expect(await hydrate(profile)).toBe(true);
     expect(snapshot()).toEqual(before);
-    expect(parent()).toEqual({ ...original, ...profile });
+    expect(parent()).toEqual({ ...original, created_at: profile.created_at, updated_at: profile.updated_at });
     expect(sync).not.toHaveBeenCalled();
     expect(mockRemote).not.toHaveBeenCalled();
   });
 
   it("inserts once with nullable fields and no queue writes", async () => {
-    const first = { ...profile, id: "new", age: null, avatar_url: undefined };
-    expect(await profileService.cacheProfile(first)).toBe(true);
-    expect(await profileService.getProfile("new")).toEqual({ ...first, avatar_url: null, gender: null, email: null });
+    const first = { ...profile, id: "new", age: null, avatar_url: null };
+    expect(await hydrate(first)).toBe(true);
+    expect(await profileService.getProfile("new", id => id === "new")).toEqual({ ...first, avatar_url: null, gender: null, email: null });
     expect(queue()).toEqual([]);
   });
 
@@ -297,16 +303,13 @@ describe("profile cache", () => {
     const before = snapshot();
     const a = parent();
     const b = parent("b");
-    mockRemote.mockResolvedValue({ data: profile, error: null });
-    expect(await Promise.all([
-      profileService.fetchAndCacheProfile("a"), profileService.cacheProfile(profile),
-    ])).toEqual([profile, true]);
+    expect(await Promise.all([hydrate(profile), hydrate(profile)])).toEqual([true, true]);
     expect(parent()).toEqual({ ...a, ...profile });
     expect(parent("b")).toEqual(b);
-    const next = { ...profile, full_name: "Changed", updated_at: "2026-05-01" };
-    expect(await profileService.cacheProfile(next)).toBe(true);
+    const next = { ...profile, full_name: "Changed", updated_at: "2026-05-01T00:00:00Z" };
+    expect(await hydrate(next)).toBe(true);
     const other = { ...profile, id: "b", username: "blair", full_name: "Blair" };
-    expect(await profileService.cacheProfile(other)).toBe(true);
+    expect(await hydrate(other)).toBe(true);
     expect(parent()).toEqual({ ...a, ...next });
     expect(parent("b")).toEqual({ ...b, ...other });
     expect(rows("profiles")).toHaveLength(2);
@@ -317,20 +320,19 @@ describe("profile cache", () => {
     await seed("a");
     const before = snapshot();
     const original = parent();
-    mockRemote.mockResolvedValue({ error: new Error("offline") });
-    expect(await profileService.fetchAndCacheProfile("a")).toBeNull();
+    expect(await hydrate(profile, new Error("offline"))).toBe(false);
     for (const invalid of [{ age: 121 }, { current_weight: -1 }, { created_at: null }, { updated_at: null }]) {
-      expect(await profileService.cacheProfile({ ...profile, ...invalid } as typeof profile)).toBe(false);
+      expect(await hydrate({ ...profile, ...invalid })).toBe(false);
     }
     sqlite.exec("PRAGMA query_only=ON");
     try {
-      expect(await profileService.cacheProfile(profile)).toBe(false);
+      expect(await hydrate(profile)).toBe(false);
     } finally {
       sqlite.exec("PRAGMA query_only=OFF");
     }
     expect(parent()).toEqual(original);
     expect(snapshot()).toEqual(before);
-    expect(await profileService.cacheProfile(profile)).toBe(true);
+    expect(await hydrate(profile)).toBe(true);
     expect(snapshot()).toEqual(before);
   });
 });

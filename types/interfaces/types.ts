@@ -299,7 +299,8 @@ export interface ProfileInterface {
   age?: number | null;
   current_height?: number | null;
   current_weight?: number | null;
-  full_name: string;
+  full_name: string | null;
+  gender?: "male" | "female" | "other" | null;
   username?: string | null;
   avatar_url?: string | null;
   created_at: string;

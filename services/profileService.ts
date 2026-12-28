@@ -1,157 +1,50 @@
-import { syncService } from "@/services/syncService";
-import type { ProfileInterface } from "@/types/interfaces/types";
 import { getDB } from "./database";
-import { supabase } from "@/lib/supabaseClient";
+import { withLocalTransaction } from "./localTransaction";
+import {
+  checkProfileOwner, profileFields, readProfile, validatePatch,
+  type ProfileGuard, type ProfilePatch,
+} from "./profileSync";
 
-export interface ProfileUpdate {
-  id: string;
-  age?: number | null;
-  current_height?: number | null;
-  current_weight?: number | null;
-  full_name?: string | null;
-  username?: string | null;
-  avatar_url?: string | null;
-}
-
-interface ProfileServiceInterface {
-  /**
-   * Returns the profile stored locally (SQLite) or `null` if not found.
-   * Errors are logged and result in a `null` return value so callers can
-   * continue with a fallback strategy (eg. fetching from Supabase).
-   */
-  getProfile: (userId: string) => Promise<ProfileInterface | null>;
-  fetchAndCacheProfile: (userId: string) => Promise<ProfileInterface | null>;
-  /**
-   * Inserts or updates the profile in place to preserve dependent rows.
-   */
-  cacheProfile: (data: ProfileInterface) => Promise<boolean>;
-
-  /**
-   * Applies the given update to the local database and enqueues the
-   * change for syncing. Errors are logged so callers can handle failures.
-   */
-  updateProfile: (profile: ProfileUpdate) => Promise<boolean>;
-}
-
-export const profileService: ProfileServiceInterface = {
-  getProfile: async (userId: string): Promise<ProfileInterface | null> => {
-    const db = await getDB();
-    try {
-      const profile: ProfileInterface | null =
-        await db.getFirstAsync<ProfileInterface>(
-          `SELECT * FROM profiles WHERE id = ?`,
-          [userId],
-        );
-
-      return profile;
-    } catch (error) {
-      console.log("Error in profileService getProfile ", error);
-      return null;
-    }
+export const profileService = {
+  async getProfile(owner: string, current: ProfileGuard) {
+    checkProfileOwner(owner, current);
+    const profile = await readProfile(await getDB(), owner);
+    checkProfileOwner(owner, current);
+    return profile;
   },
 
-  fetchAndCacheProfile: async (
-    userId: string,
-  ): Promise<ProfileInterface | null> => {
-    try {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", userId)
-        .single();
-
-      if (error) {
-        console.error("Error fetching profile from Supabase:", error);
-        return null;
-      }
-
-      if (!data || data.id !== userId) {
-        console.log("No profile found for user:", userId);
-        return null;
-      }
-
-      // Cache the fetched profile
-      const cached = await profileService.cacheProfile(data);
-      if (!cached) {
-        console.warn("Failed to cache profile in local database");
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      console.error("Unexpected error in fetchAndCacheProfile:", error);
-      return null;
-    }
-  },
-
-  cacheProfile: async (data: ProfileInterface): Promise<boolean> => {
-    const db = await getDB();
-    try {
+  async updateProfile(owner: string, input: ProfilePatch, current: ProfileGuard) {
+    const check = () => checkProfileOwner(owner, current);
+    check();
+    validatePatch(input);
+    const values = { ...input };
+    return withLocalTransaction(async db => {
+      check();
+      const before = await readProfile(db, owner);
+      if (!before) throw new Error("Missing local profile");
+      const changed = profileFields.filter(key => values[key] !== undefined && values[key] !== before[key]);
+      check();
+      if (!changed.length) return before;
       const result = await db.runAsync(
-        `INSERT INTO profiles
-        (id, full_name, username, avatar_url, age, current_weight, current_height, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          full_name = excluded.full_name,
-          username = excluded.username,
-          avatar_url = excluded.avatar_url,
-          age = excluded.age,
-          current_weight = excluded.current_weight,
-          current_height = excluded.current_height,
-          created_at = excluded.created_at,
-          updated_at = excluded.updated_at`,
-        [
-          data.id,
-          data.full_name,
-          data.username ?? null,
-          data.avatar_url ?? null,
-          data.age ?? null,
-          data.current_weight ?? null,
-          data.current_height ?? null,
-          data.created_at,
-          data.updated_at,
-        ],
+        `UPDATE profiles SET ${changed.map(key => key + "=?").join(",")} WHERE id=?`,
+        [...changed.map(key => values[key]!), owner],
       );
-
-      return result.changes === 1;
-    } catch (error) {
-      console.log("Error in profileService cacheProfile ", error);
-      return false;
-    }
-  },
-
-  updateProfile: async (profile: ProfileUpdate): Promise<boolean> => {
-    const db = await getDB();
-    try {
-      const response = await db.runAsync(
-        `UPDATE profiles
-        SET full_name = ?, username = ?, avatar_url = ?, age = ?,
-            current_weight = ?, current_height = ?, updated_at = ?
-        WHERE id = ?`,
-        [
-          profile.full_name ?? null,
-          profile.username ?? null,
-          profile.avatar_url ?? null,
-          profile.age ?? null,
-          profile.current_weight ?? null,
-          profile.current_height ?? null,
-          new Date().toISOString(),
-          profile.id,
-        ],
+      if (result.changes !== 1) throw new Error("Profile update affected no row");
+      const saved = await readProfile(db, owner);
+      if (!saved || changed.some(key => saved[key] !== values[key])) throw new Error("Profile save unconfirmed");
+      const patch = Object.fromEntries(changed.map(key => [key, saved[key]]));
+      const payload = JSON.stringify({ version: 1, patch });
+      check();
+      const queued = await db.runAsync(
+        "INSERT INTO sync_queue (user_id, table_name, record_id, operation, data, synced) VALUES (?, 'profiles', ?, 'update', ?, 0)",
+        [owner, owner, payload],
       );
-
-      await syncService.addToSyncQueue(
-        profile.id,
-        "profiles",
-        profile.id,
-        "update",
-        profile,
-      );
-
-      return response.changes === 1;
-    } catch (error) {
-      console.log("Error in profileService updateProfile ", error);
-      return false;
-    }
+      if (queued.changes !== 1 || !await db.getFirstAsync(
+        "SELECT id FROM sync_queue WHERE id=? AND user_id=? AND record_id=? AND table_name='profiles' AND operation='update' AND data=? AND synced=0",
+        [queued.lastInsertRowId, owner, owner, payload],
+      )) throw new Error("Profile queue insert failed");
+      check();
+      return saved;
+    });
   },
 };

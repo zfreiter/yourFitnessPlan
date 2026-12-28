@@ -8,7 +8,7 @@ import { userPreferenceService } from "@/services/userPreferenceService";
 import { maxLiftService } from "@/services/maxLiftService";
 const mockAuth: any = { user: { id: "first" }, sessionKey: 1, isLoading: false };
 jest.mock("@/context/authContext", () => ({ useAuth: () => mockAuth }));
-jest.mock("@/context/SyncContext", () => ({ useSync: () => ({ isProfileSet: true }) }));
+jest.mock("@/context/SyncContext", () => ({ useSync: () => ({ isProfileSet: true, invalidateProfile: jest.fn() }) }));
 jest.mock("@/services/profileService", () => ({ profileService: { getProfile: jest.fn() } }));
 jest.mock("@/services/userPreferenceService", () => ({ userPreferenceService: { getUserPreferences: jest.fn() } }));
 jest.mock("@/services/maxLiftService", () => ({ maxLiftService: { getCurrentMaxLifts: jest.fn() } }));

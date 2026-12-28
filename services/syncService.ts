@@ -8,6 +8,7 @@ import { getDB } from "./database";
 import { getMeta, META_KEYS } from "@/utils/appMeta";
 import { SQLiteDatabase } from "expo-sqlite";
 import { withLocalTransaction } from "./localTransaction";
+import { reconcileProfile, type ProfileStatus } from "./profileSync";
 import { reconcilePreferences, type PreferenceStatus } from "./preferenceSync";
 import type { WorkoutTemplateUploadResult } from "@/types/interfaces/workoutTemplateUpload";
 import { isWorkoutTemplateDownloadEnabled, isWorkoutTemplateUploadEnabled } from "./workoutTemplateUploadFlag";
@@ -55,6 +56,24 @@ type StartupWorkoutResult = {success: true} | {success: false; error: unknown};
 type RefreshWorkoutResult = {success: boolean; error?: string};
 const templateBatches = new Map<string, TemplateBatch>();
 type CheckSession = () => void;
+type PublishProfile = (status: ProfileStatus) => void;
+
+async function syncProfile(client: SupabaseClient, owner: string, check: CheckSession, publish: PublishProfile) {
+  let status: ProfileStatus;
+  try {
+    const result = await reconcileProfile(client, owner, id => {
+      check();
+      return authenticatedOwner === id;
+    });
+    status = result.status;
+  } catch {
+    status = "failed";
+  }
+  check();
+  publish(status);
+  return status;
+}
+
 type PublishPreferences = (status: PreferenceStatus) => void;
 
 // Only the two app entry points opt in. Standalone workout drains never
@@ -1004,7 +1023,7 @@ const syncStages = {
     userId: string,
     checkSession: CheckSession = keepSession,
     reportFailure?: (error: unknown) => void,
-    preferences?: PublishPreferences,
+    preferences?: PublishPreferences, profile?: PublishProfile,
   ): Promise<RefreshWorkoutResult> => {
     const db = await getDB();
     try {
@@ -1012,6 +1031,7 @@ const syncStages = {
       const online = await syncService.isOnline();
       if (!online) return { success: false, error: "No internet connection" };
 
+      if (profile) await syncProfile(supabase, userId, checkSession, profile);
       if (preferences) await syncPreferences(supabase, userId, checkSession, preferences);
       const pushResult = await drainUploads(userId, supabase, checkSession);
       if (!pushResult.success) {
@@ -1059,7 +1079,7 @@ const syncStages = {
       const db = await getDB();
 
       const pendingItems = await db.getAllAsync<SyncQueueItem>(
-        `SELECT * FROM sync_queue WHERE synced = 0 AND user_id = ? AND table_name <> 'user_preferences'
+        `SELECT * FROM sync_queue WHERE synced = 0 AND user_id = ? AND table_name NOT IN ('user_preferences','profiles')
        ORDER BY 
          CASE
            WHEN operation = 'delete' AND table_name IN ('exercise_sets', 'cardio_intervals') THEN -4
@@ -1364,7 +1384,7 @@ const syncStages = {
 
   // Main sync function - call this on app launch
   sync: async (supabase: SupabaseClient, userId: string, checkSession: CheckSession = keepSession,
-    preferences?: PublishPreferences): Promise<void> => {
+    preferences?: PublishPreferences, profile?: PublishProfile): Promise<void> => {
     checkSession();
     try {
       const online = await syncService.isOnline();
@@ -1377,6 +1397,7 @@ const syncStages = {
       }
 
       console.log("Online - starting sync");
+      if (profile) await syncProfile(supabase, userId, checkSession, profile);
       if (preferences) await syncPreferences(supabase, userId, checkSession, preferences);
 
       // Always push pending local changes first
@@ -1425,7 +1446,7 @@ async function drainUploads(userId: string, supabase: SupabaseClient, checkSessi
     if (!result.success) return result;
     const db = await getDB();
     const pending = await db.getFirstAsync<{ count: number }>(
-      "SELECT COUNT(*) AS count FROM sync_queue WHERE user_id = ? AND synced = 0 AND table_name <> 'user_preferences'", [userId],
+      "SELECT COUNT(*) AS count FROM sync_queue WHERE user_id = ? AND synced = 0 AND table_name NOT IN ('user_preferences','profiles')", [userId],
     );
     if (!pending?.count) return result;
   }
@@ -1465,6 +1486,12 @@ async function syncTemplatesForOperation(
 
 export const syncService = {
   ...syncStages,
+  // A cold start needs the parent row before the other stages can run.
+  hydrateProfile: (client: SupabaseClient, owner: string, publish: PublishProfile) =>
+    coordinate(owner, "hydrate-profile", async check => {
+      if (!await syncService.isOnline()) return false;
+      return (await syncProfile(client, owner, check, publish)) !== "failed";
+    }),
   setAuthenticatedUser: (userId: string | null) => {
     if (authenticatedOwner && authenticatedOwner !== userId) syncService.invalidateUserSync(authenticatedOwner);
     authenticatedOwner = userId;
@@ -1479,18 +1506,18 @@ export const syncService = {
     activityListeners.add(listener);
     return () => { activityListeners.delete(listener); };
   },
-  sync: (supabase: SupabaseClient, userId: string, preferences?: PublishPreferences) =>
-    coordinate(userId, preferences ? "startup" : "sync", check => syncStages.sync(supabase, userId, check, preferences)),
+  sync: (supabase: SupabaseClient, userId: string, preferences?: PublishPreferences, profile?: PublishProfile) =>
+    coordinate(userId, preferences || profile ? "startup" : "sync", check => syncStages.sync(supabase, userId, check, preferences, profile)),
   pushToSupabase: (userId: string, supabase: SupabaseClient) =>
     coordinate(userId, "push", check => drainUploads(userId, supabase, check)),
-  refreshWorkouts: (supabase: SupabaseClient, userId: string, preferences?: PublishPreferences) =>
-    coordinate(userId, preferences ? "settings-refresh" : "refresh", check => syncStages.refreshWorkouts(supabase, userId, check, undefined, preferences)),
+  refreshWorkouts: (supabase: SupabaseClient, userId: string, preferences?: PublishPreferences, profile?: PublishProfile) =>
+    coordinate(userId, preferences || profile ? "settings-refresh" : "refresh", check => syncStages.refreshWorkouts(supabase, userId, check, undefined, preferences, profile)),
   syncOnStartup: (supabase: SupabaseClient, userId: string, isCurrent: () => boolean,
-    onWorkout?: (result: StartupWorkoutResult) => void, preferences?: PublishPreferences) =>
+    onWorkout?: (result: StartupWorkoutResult) => void, preferences?: PublishPreferences, profile?: PublishProfile) =>
     coordinate(userId, "startup-with-templates", async (check, batch) => {
       let workout: StartupWorkoutResult;
       try {
-        await syncStages.sync(supabase, userId, check, preferences);
+        await syncStages.sync(supabase, userId, check, preferences, profile);
         workout = {success: true};
       } catch (error) {
         if (error instanceof SyncCancelled) throw error;
@@ -1503,12 +1530,12 @@ export const syncService = {
       return {workout, ...templates};
     }, isWorkoutTemplateUploadEnabled()),
   refreshFromSettings: (supabase: SupabaseClient, userId: string, isCurrent: () => boolean,
-    onWorkout?: (result: RefreshWorkoutResult) => void, preferences?: PublishPreferences) =>
+    onWorkout?: (result: RefreshWorkoutResult) => void, preferences?: PublishPreferences, profile?: PublishProfile) =>
     coordinate(userId, "settings-refresh-with-templates", async (check, batch) => {
       let safeFailure = false;
       const workout = await syncStages.refreshWorkouts(supabase, userId, check, error => {
         safeFailure = error instanceof WorkoutChangesPending;
-      }, preferences);
+      }, preferences, profile);
       check();
       if (isCurrent()) onWorkout?.(workout);
       const templates = await syncTemplatesForOperation(supabase, userId, check, isCurrent,

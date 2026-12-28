@@ -2,19 +2,21 @@ import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 import {
   createContext,
   useEffect,
+  useRef,
   useState,
   ReactNode,
   useContext,
 } from "react";
 import { ProfileInterface } from "@/types/interfaces/types";
 import { useAuth } from "./authContext";
-import { profileService, ProfileUpdate } from "@/services/profileService";
+import type { ProfilePatch } from "@/services/profileSync";
+import { profileService } from "@/services/profileService";
 import { useSync } from "@/context/SyncContext";
 
 export interface ProfileContextType {
   isLoading: boolean;
   profile: ProfileInterface | null;
-  updateProfile: (updatedProfile: ProfileUpdate) => Promise<boolean>;
+  updateProfile: (patch: ProfilePatch) => Promise<ProfileInterface | null>;
 }
 
 export const ProfileContext = createContext<ProfileContextType | undefined>(
@@ -33,60 +35,56 @@ export function useProfile(): ProfileContextType {
 
 export const ProfileProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [profile, setProfile] = useState<ProfileInterface | null>(null);
-  const { isProfileSet, invalidateProfile } = useSync();
-  const { user, sessionKey, isLoading: isAuthLoading } = useAuth();
+  const [record, setRecord] = useState<{ session: number; profile: ProfileInterface }>();
+  const { isProfileSet, invalidateProfile, profileRevision } = useSync();
+  const { user, sessionKey, isCurrentSession } = useAuth();
+  const owner = user?.id;
   const isCurrent = useSessionLifetime();
+  const revision = useRef(0);
+  const current = (id: string) => isCurrent() && owner === id && isCurrentSession(id, sessionKey);
+  const profile = isProfileSet && record?.session === sessionKey && record.profile.id === owner
+    ? record.profile : null;
 
-  async function updateProfile(
-    updatedProfile: ProfileUpdate,
-  ): Promise<boolean> {
-    const response = await profileService.updateProfile(updatedProfile);
-
-    if (response && isCurrent()) {
-      setProfile(updatedProfile as ProfileInterface);
+  async function updateProfile(patch: ProfilePatch) {
+    if (!owner || !profile || !current(owner)) return null;
+    try {
+      const saved = await profileService.updateProfile(owner, patch, current);
+      if (!current(owner)) return null;
+      revision.current++;
+      setRecord({ session: sessionKey, profile: saved });
+      return saved;
+    } catch {
+      return null;
     }
-
-    return response;
   }
 
   useEffect(() => {
-    setProfile(null);
-    if (!isProfileSet || !user) { setIsLoading(false); return; }
-    setIsLoading(true);
+    if (!isProfileSet || !owner) {
+      setRecord(undefined);
+      setIsLoading(false);
+      return;
+    }
     let active = true;
+    const start = revision.current;
+    const canPublish = () => active && isCurrent() && revision.current === start;
+    if (!profile) setIsLoading(true);
 
-    const loadProfile = async () => {
-      try {
-        // 1. Try local SQLite cache first
-        const cached = await profileService.getProfile(user.id);
-        if (!active || !isCurrent()) return;
-
-        if (cached !== null) {
-          console.log("Loaded profile from cache");
-          setProfile(cached);
-        } else {
-          console.log("No cached profile found, fetching from Supabase...");
-          // 2. Fall back to Supabase
-          const data = await profileService.fetchAndCacheProfile(user.id);
-          if (!active || !isCurrent()) return;
-          if (data) setProfile(data);
-          else invalidateProfile();
-        }
-      } catch (error: unknown) {
-        console.log("Error in ProfileContext ", error);
-      } finally {
-        console.log("Profile loading complete, setting isLoading to false");
-        if (active && isCurrent()) setIsLoading(false);
-      }
-    };
-
-    loadProfile();
+    // Only the coordinator fetches profiles. Reload the committed row without
+    // unmounting an editor or replacing an edit committed after this read began.
+    profileService.getProfile(owner, current).then(cached => {
+      if (!canPublish()) return;
+      if (cached?.id === owner) setRecord({ session: sessionKey, profile: cached });
+      else invalidateProfile();
+    }).catch(() => {
+      if (canPublish() && !profile) invalidateProfile();
+    }).finally(() => {
+      if (active && isCurrent()) setIsLoading(false);
+    });
     return () => { active = false; };
-  }, [user, isProfileSet, sessionKey, isCurrent]);
+  }, [owner, isProfileSet, sessionKey, isCurrent, profileRevision]);
 
   return (
-    <ProfileContext.Provider value={{ isLoading, profile: user && profile?.id === user.id ? profile : null, updateProfile }}>
+    <ProfileContext.Provider value={{ isLoading, profile, updateProfile }}>
       {children}
     </ProfileContext.Provider>
   );
