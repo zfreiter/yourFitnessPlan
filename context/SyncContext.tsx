@@ -1,3 +1,4 @@
+import type { MaxStatus } from "@/services/trainingMaxSync";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useSessionLifetime } from "@/hooks/useSessionLifetime";
 import { Text } from "react-native";
@@ -22,6 +23,8 @@ interface SyncContextType extends TemplateOutcomes {
   workoutRevision: number;
   preferenceRevision: number;
   profileRevision: number;
+  maxRevision: number;
+  maxStatus?: MaxStatus;
 
 }
 
@@ -35,6 +38,7 @@ const SyncContext = createContext<SyncContextType>({
   workoutRevision: 0,
   preferenceRevision: 0,
   profileRevision: 0,
+  maxRevision: 0,
 });
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
@@ -57,6 +61,14 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const scopeKey = `${sessionKey}:${user?.id ?? ""}`;
   activeUser.current = user?.id;
   const isProfileSet = !!user && profileUserId === scopeKey;
+  const [maxRevision, setMaxRevision] = useState(0);
+  const [maxOutcome, setMaxOutcome] = useState<{scope: string; status: MaxStatus}>();
+  const maxStatus = maxOutcome?.scope === scopeKey ? maxOutcome.status : undefined;
+  const publishMaxes = (status: MaxStatus) => {
+    if (!isCurrent() || activeUser.current !== user?.id) return;
+    setMaxOutcome({scope: scopeKey, status});
+    if (status !== "failed") setMaxRevision(value => value + 1);
+  };
   const profileStatus = profileOutcome?.scope === scopeKey ? profileOutcome.status : undefined;
   const publishProfile = (status: ProfileStatus) => {
     if (!isCurrent() || activeUser.current !== user?.id) return;
@@ -108,8 +120,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     try {
       setError(null);
       const combined = isWorkoutTemplateUploadEnabled()
-        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout, publishPreferences, publishProfile)
-        : {workout: await syncService.refreshWorkouts(supabase, requestUser, publishPreferences, publishProfile)};
+        ? await syncService.refreshFromSettings(supabase, requestUser, current, publishWorkout, publishPreferences, publishProfile, publishMaxes)
+        : {workout: await syncService.refreshWorkouts(supabase, requestUser, publishPreferences, publishProfile, publishMaxes)};
       if (!current()) return { success: false, error: "User changed" };
       if ("templateUpload" in combined && combined.templateUpload) {
         templates = {templateUpload: combined.templateUpload};
@@ -192,11 +204,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
       const profile = startup && hydratedScope.current !== scopeKey ? publishProfile : undefined;
       if (startup && isWorkoutTemplateUploadEnabled()) {
-        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout, publishPreferences, profile);
+        const {workout, templateUpload, templateDownload} = await syncService.syncOnStartup(supabase, requestUser, current, publishWorkout, publishPreferences, profile, publishMaxes);
         if (!current()) return;
         if (templateUpload || templateDownload) setTemplateOutcome({scope: scopeKey, outcomes: {templateUpload, templateDownload}});
         if (!workout.success) throw workout.error;
-      } else await syncService.sync(supabase, requestUser, startup ? publishPreferences : undefined, profile);
+      } else await syncService.sync(supabase, requestUser, startup ? publishPreferences : undefined, profile, startup ? publishMaxes : undefined);
       publishWorkout({success: true});
     } catch (err) {
       console.error("Sync error:", err);
@@ -240,6 +252,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         workoutRevision,
         preferenceRevision,
         profileRevision,
+        maxRevision,
+        maxStatus,
         ...(templateOutcome?.scope === scopeKey ? templateOutcome.outcomes : undefined),
       }}
     >
@@ -248,6 +262,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       {profileStatus === "unresolved" && <Text accessibilityRole="alert">Older profile changes remain local and need review.</Text>}
       {preferenceStatus === "failed" && <Text accessibilityRole="alert">Preferences could not be synchronized. Local changes are preserved.</Text>}
       {preferenceStatus === "unresolved" && <Text accessibilityRole="alert">Some older preference changes remain local and need review.</Text>}
+      {maxStatus === "failed" && <Text accessibilityRole="alert">Training max sync failed. Local history is preserved.</Text>}
+      {maxStatus === "unresolved" && <Text accessibilityRole="alert">Some training max records remain unsynchronized.</Text>}
       {children}
     </SyncContext.Provider>
   );

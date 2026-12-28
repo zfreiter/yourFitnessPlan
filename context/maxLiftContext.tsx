@@ -4,16 +4,17 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
   PropsWithChildren,
 } from "react";
 import { useAuth } from "./authContext";
 import { TrainingMax } from "@/types/interfaces/types";
 import { maxLiftService } from "@/services/maxLiftService";
-import { supabase } from "@/lib/supabaseClient";
-import { useProfile } from "./profileContext";
+import { useSync } from "./SyncContext";
 
 interface MaxLiftContextType {
   isMaxLiftLoading: boolean;
+  sessionKey: number;
   exerciseMaxes: Record<string, TrainingMax>;
   insertMaxLifts: (
     userId: string,
@@ -22,90 +23,63 @@ interface MaxLiftContextType {
   ) => Promise<{ success: boolean }>;
 }
 
+const emptyMaxes: Record<string, TrainingMax> = {};
 const MaxLiftContext = createContext<MaxLiftContextType>({
   isMaxLiftLoading: false,
+  sessionKey: 0,
   exerciseMaxes: {},
   insertMaxLifts: async () => ({ success: false }),
 });
 
 export function MaxLiftProvider({ children }: PropsWithChildren) {
-  const { isLoading, user, sessionKey } = useAuth();
+  const { isLoading, user, sessionKey, isCurrentSession } = useAuth();
+  const { isProfileSet, maxRevision } = useSync();
   const isCurrent = useSessionLifetime();
-  const { isLoading: isProfileLoading } = useProfile();
-  const [exerciseMaxes, setExerciseMaxes] = useState<
-    Record<string, TrainingMax>
-  >({});
+  const owner = user?.id;
+  const [record, setRecord] = useState<{ session: number; rows: Record<string, TrainingMax> }>();
   const [isMaxLiftLoading, setMaxLiftLoading] = useState(true);
+  const revision = useRef(0);
 
-  const toMaxesMap = (maxLifts: TrainingMax[]): Record<string, TrainingMax> =>
-    maxLifts.reduce<Record<string, TrainingMax>>((acc, max) => {
-      acc[max.exercise_name] = max;
-      return acc;
-    }, {});
-
-  async function insertMaxLifts(
-    userId: string,
-    formData: Record<string, any>,
-    touchedFields: Record<string, boolean>,
-  ): Promise<{ success: boolean }> {
-    const result = await maxLiftService.insertMaxLifts(
-      userId,
-      formData,
-      touchedFields,
-    );
-    console.log("resuts ", result);
-    if (result.success && isCurrent()) {
-      const updated = await maxLiftService.getCurrentMaxLifts(userId);
-      if (isCurrent()) setExerciseMaxes(toMaxesMap(updated));
+  async function reload(id: string) {
+    const ticket = ++revision.current;
+    try {
+      const rows = await maxLiftService.getCurrentMaxLifts(id);
+      if (isCurrent() && ticket === revision.current) {
+        setRecord({ session: sessionKey, rows: Object.fromEntries(rows.filter(row => row.user_id === id)
+          .map(row => [row.exercise_name, row])) });
+      }
+    } catch {
+      // Keep the last committed snapshot if a local reload fails.
+    } finally {
+      if (isCurrent() && ticket === revision.current) setMaxLiftLoading(false);
     }
-
-    return result;
   }
 
+  const insertMaxLifts: MaxLiftContextType["insertMaxLifts"] = async (id, values, changes) => {
+    const current = (key: string) => isCurrent() && key === owner && isCurrentSession(key, sessionKey);
+    if (!isProfileSet || !current(id)) return { success: false };
+    const result = await maxLiftService.insertMaxLifts(id, values, changes, current);
+    if (result.success && current(id)) await reload(id);
+    return current(id) ? result : { success: false };
+  };
+
   useEffect(() => {
-    setExerciseMaxes({});
-    if (isLoading || isProfileLoading || !user) { setMaxLiftLoading(false); return; }
-
-    const loadMaxLifts = async () => {
-      setMaxLiftLoading(true);
-
-      try {
-        // 1. Try local SQLite cache first
-        const cached = await maxLiftService.getCurrentMaxLifts(user.id);
-
-        if (cached.length > 0) {
-          if (isCurrent()) setExerciseMaxes(toMaxesMap(cached));
-        } else {
-          // 2. Fall back to Supabase view for current training maxes
-          const { data, error } = await supabase
-            .from("current_training_maxes")
-            .select("*")
-            .eq("user_id", user.id);
-
-          if (data && data.length > 0) {
-            await maxLiftService.cacheMaxLifts(data);
-            if (isCurrent()) setExerciseMaxes(toMaxesMap(data));
-          }
-
-          if (error) {
-            console.log("Error fetching max lifts from Supabase ", error);
-          }
-        }
-      } catch (error) {
-        console.log("Error in MaxLiftContext loadMaxLifts ", error);
-      } finally {
-        if (isCurrent()) setMaxLiftLoading(false);
-      }
-    };
-
-    loadMaxLifts();
-  }, [isLoading, isProfileLoading, user, sessionKey, isCurrent]);
+    if (isLoading || !isProfileSet || !owner) {
+      setRecord(undefined);
+      setMaxLiftLoading(false);
+      return;
+    }
+    setMaxLiftLoading(true);
+    void reload(owner);
+    return () => { revision.current++; };
+  }, [isLoading, isProfileSet, owner, sessionKey, maxRevision, isCurrent]);
 
   return (
     <MaxLiftContext.Provider
       value={{
         isMaxLiftLoading,
-        exerciseMaxes: user ? Object.fromEntries(Object.entries(exerciseMaxes).filter(([, max]) => max.user_id === user.id)) : {},
+        sessionKey,
+        exerciseMaxes: record?.session === sessionKey ? record.rows : emptyMaxes,
         insertMaxLifts,
       }}
     >

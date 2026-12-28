@@ -1,5 +1,5 @@
 import { MetricInput } from "@/components/ui/metricInput";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -13,7 +13,8 @@ import { useForm, Controller } from "react-hook-form";
 import { useColorTheme } from "@/context/colorThemeContext";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useMaxLift } from "@/context/maxLiftContext";
-//import { insertMultipleMaxLifts } from "@/lib/api/maxs";
+import { validTestDate } from "@/services/trainingMaxValues";
+import { format } from "date-fns";
 import { useWeightRounding } from "@/hooks/useWeightRounding";
 import { useUserPreference } from "@/context/userPreferenceContext";
 import {
@@ -54,6 +55,12 @@ export const calculate1RM = (
 };
 
 export default function TrainingStatsForm() {
+  const { sessionKey } = useMaxLift();
+  const { userPreferences } = useUserPreference();
+  return <TrainingStatsEditor key={sessionKey + ":" + userPreferences?.user_id} />;
+}
+
+function TrainingStatsEditor() {
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -68,11 +75,10 @@ export default function TrainingStatsForm() {
 
   const {
     control,
-    handleSubmit,
     setValue,
     getValues,
     reset,
-    formState: { isDirty, dirtyFields },
+    formState: { isDirty },
   } = useForm<TrainingStatsForm>({
     defaultValues: {
       squat_1rm: null,
@@ -96,35 +102,6 @@ export default function TrainingStatsForm() {
     | { name: "overhead_press_1rm"; label: "Overhead Press 1RM" }
     | { name: "power_clean_1rm"; label: "Power Clean 1RM" }
   >({ name: "", label: "" });
-
-  const onSubmit = async (data: TrainingStatsForm) => {
-    const processedData = {
-      squat_1rm: data.squat_1rm ? convertToMetricWeight(Number(data.squat_1rm)) : null,
-      bench_press_1rm: data.bench_press_1rm
-        ? convertToMetricWeight(Number(data.bench_press_1rm))
-        : null,
-      deadlift_1rm: data.deadlift_1rm ? convertToMetricWeight(Number(data.deadlift_1rm)) : null,
-      overhead_press_1rm: data.overhead_press_1rm
-        ? convertToMetricWeight(Number(data.overhead_press_1rm))
-        : null,
-      power_clean_1rm: data.power_clean_1rm
-        ? convertToMetricWeight(Number(data.power_clean_1rm))
-        : null,
-      squat_tested_date: data.squat_tested_date,
-      bench_press_tested_date: data.bench_press_tested_date,
-      deadlift_tested_date: data.deadlift_tested_date,
-      overhead_press_tested_date: data.overhead_press_tested_date,
-      power_clean_tested_date: data.power_clean_tested_date,
-    };
-    const result = await insertMaxLifts(
-      userPreferences!.user_id,
-      processedData,
-      dirtyFields,
-    );
-    if (result) {
-      reset(data);
-    }
-  };
 
   const liftInputs = [
     { name: "squat_1rm", label: "Squat 1RM", dateName: "squat_tested_date" },
@@ -150,25 +127,71 @@ export default function TrainingStatsForm() {
     },
   ] as const;
 
+  const baseline = useRef<TrainingStatsForm | undefined>(undefined);
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const active = useRef(true);
   useEffect(() => {
-    if (isMaxLiftLoading) return;
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
-    for (const [key, value] of Object.entries(exerciseMaxes)) {
-      setValue(
-        key as keyof TrainingStatsForm,
-        userPreferences?.unit_system === "us"
-          ? String(Number(convertToUSWeight(value.one_rep_max).toPrecision(15)))
-          : String(value.one_rep_max),
-
-        { shouldDirty: false, shouldValidate: false, shouldTouch: false },
-      );
-      setValue(
-        `${key.replace("_1rm", "_tested_date")}` as keyof TrainingStatsForm,
-        value.tested_date ?? null,
-        { shouldDirty: false, shouldValidate: false, shouldTouch: false },
-      );
+  useEffect(() => {
+    if (isMaxLiftLoading || busy.current || !userPreferences) return;
+    const current = getValues();
+    const previous = baseline.current;
+    const next = { ...current };
+    for (const { name, dateName } of liftInputs) {
+      const row = exerciseMaxes[name];
+      next[name] = !row ? null : userPreferences.unit_system === "us"
+        ? String(Number(convertToUSWeight(row.one_rep_max).toPrecision(15))) : String(row.one_rep_max);
+      next[dateName] = row?.tested_date ?? null;
     }
-  }, [isMaxLiftLoading, exerciseMaxes, setValue, userPreferences?.unit_system]);
+    baseline.current = next;
+    reset(next);
+    for (const key of Object.keys(next) as (keyof TrainingStatsForm)[]) {
+      if (current[key] !== (previous?.[key] ?? null) && current[key] !== next[key]) {
+        setValue(key, current[key], { shouldDirty: true });
+      }
+    }
+  }, [isMaxLiftLoading, exerciseMaxes, userPreferences?.unit_system, saving]);
+
+  const disabled = !isDirty || !userPreferences || isMaxLiftLoading || saving;
+  const onSubmit = async () => {
+    const previous = baseline.current;
+    if (disabled || busy.current || !previous) return;
+    const data = getValues();
+    const values: Record<string, number | string> = {};
+    const changes: Record<string, boolean> = {};
+    for (const { name, dateName } of liftInputs) {
+      const date = data[dateName];
+      const weight = Number(data[name]);
+      const changedWeight = weight !== Number(previous[name]);
+      if (!changedWeight && date === previous[dateName] && (data[name] === previous[name] || weight > 0)) continue;
+      if (!Number.isFinite(weight) || weight <= 0 || !validTestDate(date)) {
+        setError("Enter a positive weight and a valid tested date for each changed exercise.");
+        return;
+      }
+      values[name] = changedWeight ? convertToMetricWeight(weight) : exerciseMaxes[name].one_rep_max;
+      values[dateName] = date;
+      changes[name] = true;
+    }
+    if (!Object.keys(changes).length) return;
+    busy.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const result = await insertMaxLifts(userPreferences.user_id, values, changes);
+      if (!result.success) throw new Error();
+      if (active.current) baseline.current = data;
+    } catch {
+      if (active.current) setError("Could not save training stats. Please try again.");
+    } finally {
+      busy.current = false;
+      if (active.current) setSaving(false);
+    }
+  };
 
   return (
     <View
@@ -278,13 +301,13 @@ export default function TrainingStatsForm() {
                     </Pressable>
                     {showDatePicker === lift.dateName && (
                       <DateTimePicker
-                        value={value ? new Date(value) : new Date()}
+                        value={value ? new Date(value + 'T12:00:00') : new Date()}
                         mode="date"
                         display={Platform.OS === "ios" ? "spinner" : "default"}
                         onChange={(_, selectedDate) => {
                           setShowDatePicker(null);
                           if (selectedDate)
-                            onChange(selectedDate.toISOString().split("T")[0]);
+                            onChange(format(selectedDate, "yyyy-MM-dd"));
                         }}
                       />
                     )}
@@ -319,24 +342,25 @@ export default function TrainingStatsForm() {
           </View>
         ))}
 
+        {!!error && <Text accessibilityRole="alert">{error}</Text>}
         <Pressable
-          onPress={handleSubmit(onSubmit)}
+          onPress={onSubmit}
           style={({ pressed }) => [
             styles.saveButton,
             {
-              backgroundColor: !isDirty
+              backgroundColor: disabled
                 ? theme.color.surface
                 : theme.color.accentStrong,
               borderColor: theme.color.border,
               opacity: pressed ? 0.8 : 1,
             },
           ]}
-          disabled={!isDirty}
+          disabled={disabled}
         >
           <Text
             style={[
               styles.saveButtonText,
-              { color: isDirty ? "#fff" : theme.color.textSecondary },
+              { color: !disabled ? "#fff" : theme.color.textSecondary },
             ]}
           >
             Save Training Stats
